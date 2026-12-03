@@ -6,10 +6,25 @@ import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { Badge } from "@/components/ui/badge"
+import { completeOnboarding } from "@/lib/api/onboarding";
+
+import type {
+  MainObjective,
+  OrganizationChallenge,
+  OrganizationStyle,
+} from "@/lib/types/user";
+
 
 type OnboardingProps = {
-  onComplete: () => void
-}
+  onComplete: () => Promise<void>;
+};
+
+const availabilityMap: Record<string, number> = {
+  "1h": 30,
+  "2h": 90,
+  "4h": 180,
+  more: 300,
+};
 
 const steps = [
   {
@@ -85,8 +100,8 @@ const steps = [
 export function Onboarding({ onComplete }: OnboardingProps) {
   const [currentStep, setCurrentStep] = useState(0)
   const [selected, setSelected] = useState<Record<string, string | string[]>>({})
-  const [generating, setGenerating] = useState(false)
-  const [genProgress, setGenProgress] = useState(0)
+  const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const step = steps[currentStep]
   const progress = ((currentStep) / (steps.length - 1)) * 100
@@ -110,24 +125,52 @@ export function Onboarding({ onComplete }: OnboardingProps) {
     return s === value
   }
 
-  function handleNext() {
-    if (currentStep < steps.length - 2) {
-      setCurrentStep((s) => s + 1)
-    } else if (currentStep === steps.length - 2) {
-      setCurrentStep(steps.length - 1)
-      setGenerating(true)
-      let p = 0
-      const interval = setInterval(() => {
-        p += Math.random() * 18 + 5
-        if (p >= 100) {
-          p = 100
-          clearInterval(interval)
-          setTimeout(onComplete, 700)
-        }
-        setGenProgress(Math.min(p, 100))
-      }, 200)
-    }
+async function handleNext() {
+  if (generating) return;
+
+  if (currentStep < steps.length - 2) {
+    setCurrentStep((s) => s + 1);
+    return;
   }
+
+  setGenerating(true);
+  setError(null);
+  setCurrentStep(steps.length - 1);
+
+  try {
+    await completeOnboarding({
+      mainObjective: String(
+        selected.goal,
+      ).toUpperCase() as MainObjective,
+
+      challenges: (
+        (selected.challenges as string[]) || []
+      ).map(
+        (challenge) =>
+          challenge.toUpperCase() as OrganizationChallenge,
+      ),
+
+      organizationStyle: String(
+        selected.style,
+      ).toUpperCase() as OrganizationStyle,
+
+      dailyAvailabilityMinutes:
+        availabilityMap[String(selected.availability)],
+    });
+
+    await onComplete();
+  } catch (error) {
+    console.error("Onboarding error:", error);
+
+    setError(
+      "Não foi possível salvar suas preferências. Tente novamente.",
+    );
+
+    setCurrentStep(steps.length - 2);
+  } finally {
+    setGenerating(false);
+  }
+}
 
   if (step.type === "welcome") {
     return (
@@ -172,34 +215,27 @@ export function Onboarding({ onComplete }: OnboardingProps) {
   }
 
   if (step.type === "generating") {
-    const tasks = [
-      "Criando categorias personalizadas...",
-      "Gerando estrutura de metas...",
-      "Configurando hábitos sugeridos...",
-      "Ajustando notificações...",
-      "Preparando seu dashboard...",
-    ]
-    const taskIndex = Math.min(Math.floor(genProgress / 22), tasks.length - 1)
-
     return (
       <div className="flex flex-col items-center justify-center h-full px-6 gap-8 text-center">
-        <div className="relative">
-          <div className="size-24 rounded-3xl bg-primary/20 flex items-center justify-center">
-            <div className="size-16 rounded-2xl bg-primary flex items-center justify-center animate-pulse">
-              <Sparkles className="size-8 text-primary-foreground" />
-            </div>
+        <div className="size-24 rounded-3xl bg-primary/20 flex items-center justify-center">
+          <div className="size-16 rounded-2xl bg-primary flex items-center justify-center animate-pulse">
+            <Sparkles className="size-8 text-primary-foreground" />
           </div>
         </div>
-        <div className="flex flex-col gap-2 w-full">
-          <h2 className="text-2xl font-bold text-foreground">{step.title}</h2>
-          <p className="text-muted-foreground text-sm">{tasks[taskIndex]}</p>
+
+        <div className="flex flex-col gap-2">
+          <h2 className="text-2xl font-bold">
+            Configurando seu Kronos...
+          </h2>
+
+          <p className="text-muted-foreground text-sm">
+            Salvando suas preferências e preparando suas categorias.
+          </p>
         </div>
-        <div className="w-full flex flex-col gap-2">
-          <Progress value={genProgress} className="h-2" />
-          <p className="text-xs text-muted-foreground">{Math.round(genProgress)}%</p>
-        </div>
+
+        <div className="size-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
       </div>
-    )
+    );
   }
 
   if (step.type === "whatsapp") {
@@ -239,26 +275,23 @@ export function Onboarding({ onComplete }: OnboardingProps) {
                   <span className="text-sm text-muted-foreground">{f}</span>
                 </div>
               ))}
+              {error && (
+              <p className="text-sm text-red-500 text-center">
+                {error}
+              </p>
+            )}
             </div>
           </div>
 
-          <div className="bg-[oklch(0.65_0.16_155/10%)] border border-[oklch(0.65_0.16_155/25%)] rounded-2xl p-4">
-            <p className="text-xs text-muted-foreground text-center">
-              Você poderá configurar a integração a qualquer momento nas configurações.
-            </p>
+          <div className="flex flex-col gap-3">
+            <Button
+              className="w-full h-12 rounded-2xl text-base font-semibold"
+              onClick={handleNext}
+              disabled={generating}
+            >
+              Concluir configuração
+            </Button>
           </div>
-        </div>
-
-        <div className="flex flex-col gap-3">
-          <Button
-            className="w-full h-12 rounded-2xl text-base font-semibold bg-[oklch(0.65_0.16_155)] hover:bg-[oklch(0.60_0.16_155)] text-white"
-            onClick={handleNext}
-          >
-            Ativar integração
-          </Button>
-          <Button variant="ghost" className="w-full h-10 rounded-2xl text-sm text-muted-foreground" onClick={handleNext}>
-            Pular por agora
-          </Button>
         </div>
       </div>
     )

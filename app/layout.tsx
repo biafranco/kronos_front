@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next'
 import { Geist, Geist_Mono } from 'next/font/google'
+import { AuthProvider } from "@/components/providers/auth-provider";
 import './globals.css'
 
 const geistSans = Geist({ variable: '--font-geist-sans', subsets: ['latin'] })
@@ -9,9 +10,9 @@ const geistMono = Geist_Mono({
 })
 
 export const metadata: Metadata = {
-  title: 'Kronos — Domina o Tempo',
+  title: 'EntreTempo — Organize o que importa',
   description:
-    'Aplicativo de organização pessoal com IA, gestão de tarefas, hábitos, metas e calendário integrado. Feito para quem tem atenção fragmentada.',
+    'Organize tarefas, hábitos, metas e compromissos no seu ritmo.',
   generator: 'v0.app',
 }
 
@@ -35,7 +36,9 @@ export default function RootLayout({
       className={`${geistSans.variable} ${geistMono.variable} bg-background`}
     >
       <body className="font-sans antialiased bg-background text-foreground">
-        {children}
+        <AuthProvider>
+          {children}
+        </AuthProvider>
       </body>
     </html>
   )

@@ -1,11 +1,12 @@
 "use client"
 
-import { useState } from "react"
+import { useAuth } from "@/components/providers/auth-provider";
 import { Onboarding } from "@/components/kronos/onboarding"
 import { AppShell } from "@/components/kronos/app-shell"
 
 export default function KronosApp() {
-  const [onboardingDone, setOnboardingDone] = useState(false)
+const { user, refreshUser } = useAuth();
+const onboardingDone = Boolean(user?.onboardedAt);
 
   return (
     <main className="min-h-screen bg-[oklch(0.08_0.015_262)] flex items-center justify-center p-4">
@@ -23,7 +24,7 @@ export default function KronosApp() {
             <div className="flex justify-center pt-3 pb-1 flex-shrink-0">
               <div className="w-28 h-7 bg-black rounded-full" />
             </div>
-            <Onboarding onComplete={() => setOnboardingDone(true)} />
+            <Onboarding onComplete={refreshUser} />
           </div>
         ) : (
           <AppShell />
