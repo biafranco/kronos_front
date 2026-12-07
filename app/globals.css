@@ -1,12 +1,7 @@
 @import 'tailwindcss';
 @import 'tw-animate-css';
 /* Tailwind variants used by the existing Base UI components. */
-@custom-variant data-active {
-  &:where([data-state="active"]),
-  &:where([data-active]:not([data-active="false"])) {
-    @slot;
-  }
-}
+@custom-variant data-active (&:where([data-state="active"], [data-active]:not([data-active="false"])));
 @custom-variant data-horizontal (&:where([data-orientation="horizontal"]));
 @custom-variant data-vertical (&:where([data-orientation="vertical"]));
 
