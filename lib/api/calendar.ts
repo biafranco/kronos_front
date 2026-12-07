@@ -36,9 +36,9 @@ export const calendarApi = {
       },
     ),
 
-  removeEntry: (id: string) =>
+  removeEntry: (id: string, revision?: number) =>
     apiFetch<{ success: boolean }>(
-      `/calendar/entries/${id}`,
+      `/calendar/entries/${id}${revision === undefined ? "" : `?revision=${revision}`}`,
       { method: "DELETE" },
     ),
 }

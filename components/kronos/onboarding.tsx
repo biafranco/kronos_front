@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Check, ChevronRight, Sparkles, Target, BookOpen, Briefcase, Heart, Layers } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -17,6 +17,7 @@ import type {
 
 type OnboardingProps = {
   onComplete: () => Promise<void>;
+  draftKey?: string;
 };
 
 const availabilityMap: Record<string, number> = {
@@ -97,9 +98,40 @@ const steps = [
   },
 ]
 
-export function Onboarding({ onComplete }: OnboardingProps) {
-  const [currentStep, setCurrentStep] = useState(0)
-  const [selected, setSelected] = useState<Record<string, string | string[]>>({})
+type Selection = Record<string, string | string[]>
+
+function loadDraft(key?: string): { step: number; selected: Selection } {
+  const fallback = { step: 0, selected: {} }
+  if (!key || typeof window === "undefined") return fallback
+  try {
+    const data = JSON.parse(sessionStorage.getItem(key) ?? "null")
+    if (!data || !Number.isInteger(data.step) || data.step < 0 || data.step >= steps.length - 1) return fallback
+    const selected: Selection = {}
+    for (const step of steps) {
+      const value: unknown = data.selected?.[step.id]
+      if (!step.options) continue
+      const valid = new Set(step.options.map(option => option.id))
+      if (typeof value === "string" && valid.has(value)) selected[step.id] = value
+      if (Array.isArray(value) && step.type === "multi") {
+        selected[step.id] = value.filter((item): item is string => typeof item === "string" && valid.has(item))
+      }
+    }
+    return { step: data.step, selected }
+  } catch {
+    return fallback
+  }
+}
+
+export function Onboarding({ onComplete, draftKey }: OnboardingProps) {
+  const [draft] = useState(() => loadDraft(draftKey))
+  const [currentStep, setCurrentStep] = useState(draft.step)
+  const [selected, setSelected] = useState<Selection>(draft.selected)
+
+  useEffect(() => {
+    if (!draftKey || currentStep >= steps.length - 1) return
+    try { sessionStorage.setItem(draftKey, JSON.stringify({ step: currentStep, selected })) } catch { /* optional draft */ }
+  }, [draftKey, currentStep, selected])
+
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -133,6 +165,11 @@ async function handleNext() {
     return;
   }
 
+  await finish();
+}
+
+async function finish() {
+  if (generating) return;
   setGenerating(true);
   setError(null);
   setCurrentStep(steps.length - 1);
@@ -140,7 +177,7 @@ async function handleNext() {
   try {
     await completeOnboarding({
       mainObjective: String(
-        selected.goal,
+        selected.goal ?? "personal",
       ).toUpperCase() as MainObjective,
 
       challenges: (
@@ -151,14 +188,15 @@ async function handleNext() {
       ),
 
       organizationStyle: String(
-        selected.style,
+        selected.style ?? "simple",
       ).toUpperCase() as OrganizationStyle,
 
       dailyAvailabilityMinutes:
-        availabilityMap[String(selected.availability)],
+        availabilityMap[String(selected.availability ?? "1h")],
     });
 
     await onComplete();
+    try { if (draftKey) sessionStorage.removeItem(draftKey) } catch { /* optional draft */ }
   } catch (error) {
     console.error("Onboarding error:", error);
 
@@ -209,6 +247,9 @@ async function handleNext() {
         <Button className="w-full h-12 rounded-2xl text-base font-semibold" onClick={handleNext}>
           Começar agora
           <ChevronRight className="size-4" />
+        </Button>
+        <Button variant="ghost" className="mt-2 min-h-11" onClick={() => void finish()}>
+          Usar configuração inicial
         </Button>
       </div>
     )

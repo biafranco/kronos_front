@@ -12,9 +12,9 @@ export const gamificationApi = {
     )
   },
 
-  experience() {
+  experience(after?: string) {
     return apiFetch<ExperienceLog[]>(
-      "/gamification/experience"
+      `/gamification/experience${after ? `?after=${encodeURIComponent(after)}` : ""}`
     )
   },
 }

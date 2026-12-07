@@ -2,13 +2,13 @@
 
 import { useState } from "react"
 import { ArrowRight, Clock3, LoaderCircle } from "lucide-react"
-import { getKeycloak } from "@/lib/auth/keycloak"
+import { navigateAuth } from "@/lib/auth/web"
 
 type AuthAction = "login" | "register" | "recovery"
 
-export function AuthScreen() {
+export function AuthScreen({ initialError = "" }: { initialError?: string }) {
   const [pending, setPending] = useState<AuthAction | null>(null)
-  const [error, setError] = useState("")
+  const [error, setError] = useState(initialError)
   const [message, setMessage] = useState("")
 
   async function continueToKeycloak(action: AuthAction) {
@@ -16,15 +16,10 @@ export function AuthScreen() {
     setError("")
     setMessage("")
     try {
-      const keycloak = getKeycloak()
-      if (action === "register") {
-        await keycloak.register({ redirectUri: window.location.origin })
-      } else {
-        if (action === "recovery") {
-          setMessage("Na página segura, escolha “Esqueceu a senha?” para iniciar a recuperação.")
-        }
-        await keycloak.login({ redirectUri: window.location.origin })
+      if (action === "recovery") {
+        setMessage("Se a recuperação estiver disponível, escolha “Esqueceu a senha?” na página do Keycloak.")
       }
+      await navigateAuth(action)
     } catch {
       setError("Não foi possível abrir a autenticação. Verifique sua conexão e tente novamente.")
       setPending(null)
@@ -39,7 +34,7 @@ export function AuthScreen() {
           <Clock3 aria-hidden="true" className="size-6" />
         </span>
         <div>
-          <p className="text-xl font-bold tracking-tight">EntreTempo</p>
+          <p className="text-xl font-bold tracking-tight">Kronos</p>
           <p className="text-xs text-muted-foreground">Organize o que importa, no seu ritmo.</p>
         </div>
       </div>
@@ -69,7 +64,7 @@ export function AuthScreen() {
         Esqueci minha senha
       </button>
       <p className="mt-7 border-t border-border pt-5 text-center text-xs leading-5 text-muted-foreground">
-        A autenticação é protegida pelo Keycloak. Suas credenciais não são armazenadas pelo EntreTempo.
+        A autenticação é protegida pelo Keycloak. Suas credenciais não são armazenadas pelo Kronos.
       </p>
     </section>
   </main>

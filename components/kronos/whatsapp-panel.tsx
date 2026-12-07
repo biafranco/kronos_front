@@ -67,7 +67,7 @@ export function WhatsAppPanel() {
   return <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-5 pb-4">
     <section className="rounded-2xl border border-border bg-card p-4">
       <h2 className="flex items-center gap-2 text-sm font-semibold">
-        <MessageCircle className="size-4 text-primary" /> EntreTempo no WhatsApp
+        <MessageCircle className="size-4 text-primary" /> Kronos no WhatsApp
       </h2>
       {loading && <p role="status" className="mt-2 text-xs text-muted-foreground">Consultando conexão…</p>}
       {error && <p role="alert" className="mt-2 text-xs text-destructive">{error}</p>}

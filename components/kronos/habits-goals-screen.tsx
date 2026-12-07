@@ -11,7 +11,6 @@ import {
   Check,
   Pencil,
   Trash2,
-  X,
   ChevronDown,
   ChevronUp,
   Minus,
@@ -24,6 +23,10 @@ import { Progress } from "@/components/ui/progress"
 import { cn } from "@/lib/utils"
 
 import { useHabitsGoals } from "@/hooks/use-habits-goals"
+import { dateTimeField, readDateTimeField } from "@/lib/calendar-time"
+import { ContextActions } from "@/components/ui/context-actions"
+import { ArchivedActivities } from "./archived-activities"
+import { Modal } from "@/components/ui/modal"
 import { useAuth } from "@/components/providers/auth-provider"
 
 import type { Habit } from "@/lib/types/habit"
@@ -76,47 +79,12 @@ function toMinuteOfDay(time: string) {
   return hours * 60 + minutes
 }
 
-function localDateTime(value: string | null) {
-  if (!value) return ""
-
-  const date = new Date(value)
-
-  return new Date(
-    date.getTime() - date.getTimezoneOffset() * 60000
-  ).toISOString().slice(0, 16)
-}
-
-function formatDeadline(value: string) {
+function formatDeadline(value: string, timezone: string) {
   return new Date(value).toLocaleDateString("pt-BR", {
+    timeZone: timezone,
     day: "numeric",
     month: "short",
   })
-}
-
-function Modal({
-  title,
-  children,
-  onClose,
-}: {
-  title: string
-  children: React.ReactNode
-  onClose: () => void
-}) {
-  return (
-    <div className="absolute inset-0 z-50 bg-black/60 flex items-end">
-      <div className="bg-card w-full rounded-t-3xl p-5 max-h-[90%] overflow-y-auto">
-        <div className="flex items-center justify-between mb-5">
-          <h2 className="text-lg font-bold">{title}</h2>
-
-          <button onClick={onClose} aria-label="Fechar">
-            <X className="size-5 text-muted-foreground" />
-          </button>
-        </div>
-
-        {children}
-      </div>
-    </div>
-  )
 }
 
 export function HabitsGoalsScreen({ initialTab = "Hábitos" }: { initialTab?: Tab }) {
@@ -144,9 +112,8 @@ export function HabitsGoalsScreen({ initialTab = "Hábitos" }: { initialTab?: Ta
 
   const { user } = useAuth()
 
-  const today = todayDate(
-    user?.timezone ?? "America/Sao_Paulo"
-  )
+  const timezone = user?.timezone ?? "America/Sao_Paulo"
+  const today = todayDate(timezone)
 
   const [activeTab, setActiveTab] = useState<Tab>(initialTab)
 
@@ -250,7 +217,7 @@ export function HabitsGoalsScreen({ initialTab = "Hábitos" }: { initialTab?: Ta
     setName(goal?.title ?? "")
     setDescription(goal?.description ?? "")
     setCategoryId(goal?.categoryId ?? "")
-    setDueAt(localDateTime(goal?.dueAt ?? null))
+    setDueAt(dateTimeField(goal?.dueAt, timezone))
     setFormError(null)
     setModal("goal")
   }
@@ -356,11 +323,17 @@ export function HabitsGoalsScreen({ initialTab = "Hábitos" }: { initialTab?: Ta
       return
     }
 
+    const deadline = readDateTimeField(dueAt, timezone, editingGoal?.dueAt)
+    if (deadline === undefined) {
+      setFormError("Informe um prazo válido no seu fuso horário.")
+      return
+    }
+
     const data = {
       title: name.trim(),
       description: description.trim() || null,
       categoryId: categoryId || null,
-      dueAt: dueAt ? new Date(dueAt).toISOString() : null,
+      dueAt: deadline,
     }
 
     const success = editingGoal
@@ -505,6 +478,9 @@ export function HabitsGoalsScreen({ initialTab = "Hábitos" }: { initialTab?: Ta
           </div>
         </div>
 
+        {activeTab === "Hábitos" && <ArchivedActivities key="habits" kind="habits" timezone={timezone} />}
+        {activeTab === "Metas" && <ArchivedActivities key="goals" kind="goals" timezone={timezone} />}
+
         {loading && (
           <p className="text-center text-sm text-muted-foreground py-8">
             Carregando...
@@ -534,7 +510,7 @@ export function HabitsGoalsScreen({ initialTab = "Hábitos" }: { initialTab?: Ta
                     Consistência semanal
                   </p>
 
-                  <Progress value={consistency} className="h-2" />
+                  <Progress aria-label="Consistência semanal dos hábitos" value={consistency} className="h-2" />
 
                   <p className="text-xs text-muted-foreground mt-1">
                     {consistency}% esta semana
@@ -633,6 +609,12 @@ export function HabitsGoalsScreen({ initialTab = "Hábitos" }: { initialTab?: Ta
                           {habit.category?.name ?? "Sem categoria"}
                         </p>
 
+                        {stats.nextScheduledDate && (
+                          <p className="text-xs text-muted-foreground">
+                            Próxima ocorrência: {stats.nextScheduledDate.split("-").reverse().join("/")}
+                          </p>
+                        )}
+
                         {!stats.scheduledToday && (
                           <p className="text-xs text-muted-foreground">
                             Não programado para hoje
@@ -678,7 +660,7 @@ export function HabitsGoalsScreen({ initialTab = "Hábitos" }: { initialTab?: Ta
                           </button>
                         </div>
 
-                        <Progress value={progress} className="h-1.5" />
+                        <Progress aria-label={`Progresso de ${habit.name}`} value={progress} className="h-1.5" />
 
                         {habit.targetAmount > 1 && (
                           <div className="flex gap-2 mt-2">
@@ -768,25 +750,12 @@ export function HabitsGoalsScreen({ initialTab = "Hábitos" }: { initialTab?: Ta
                     )}
 
                     <div className="flex justify-end gap-3 mt-3 pt-3 border-t border-border">
-                      <button
-                        disabled={busy}
-                        onClick={() => openHabit(habit)}
-                        aria-label="Editar hábito"
-                      >
-                        <Pencil className="size-4 text-muted-foreground" />
-                      </button>
-
-                      <button
-                        disabled={busy}
-                        onClick={() => {
-                          if (window.confirm("Excluir este hábito?")) {
-                            void deleteHabit(habit.id)
-                          }
-                        }}
-                        aria-label="Excluir hábito"
-                      >
-                        <Trash2 className="size-4 text-red-400" />
-                      </button>
+                      <ContextActions label={`Ações de ${habit.name}`} disabled={busy} actions={[
+                        { label: "Editar", run: () => openHabit(habit) },
+                        { label: "Arquivar", destructive: true, run: () => {
+                          if (window.confirm("Arquivar este hábito?")) void deleteHabit(habit.id)
+                        } },
+                      ]} />
                     </div>
                   </div>
                 )
@@ -850,6 +819,7 @@ export function HabitsGoalsScreen({ initialTab = "Hábitos" }: { initialTab?: Ta
 
             {goals.map((goal) => {
               const expanded = expandedGoals.includes(goal.id)
+              const next = goal.milestones.find(milestone => !milestone.completedAt)
 
               return (
                 <div
@@ -869,7 +839,7 @@ export function HabitsGoalsScreen({ initialTab = "Hábitos" }: { initialTab?: Ta
 
                         {goal.dueAt && (
                           <span className="text-xs text-muted-foreground">
-                            até {formatDeadline(goal.dueAt)}
+                            até {formatDeadline(goal.dueAt, timezone)}
                           </span>
                         )}
 
@@ -880,6 +850,8 @@ export function HabitsGoalsScreen({ initialTab = "Hábitos" }: { initialTab?: Ta
                         )}
                       </div>
                     </div>
+
+                    {next && !goal.completedAt && <p className="ml-2 text-xs text-muted-foreground">Próxima etapa: {next.title}</p>}
 
                     <div className="text-right ml-2">
                       <p className="text-2xl font-bold text-primary">
@@ -899,6 +871,7 @@ export function HabitsGoalsScreen({ initialTab = "Hábitos" }: { initialTab?: Ta
                   )}
 
                   <Progress
+                    aria-label={`Progresso da meta ${goal.title}`}
                     value={goal.progress}
                     className="h-2 mb-3"
                   />
@@ -916,25 +889,12 @@ export function HabitsGoalsScreen({ initialTab = "Hábitos" }: { initialTab?: Ta
                     </button>
 
                     <div className="flex gap-3">
-                      <button
-                        disabled={busy}
-                        onClick={() => openGoal(goal)}
-                        aria-label="Editar meta"
-                      >
-                        <Pencil className="size-4 text-muted-foreground" />
-                      </button>
-
-                      <button
-                        disabled={busy}
-                        onClick={() => {
-                          if (window.confirm("Excluir esta meta?")) {
-                            void deleteGoal(goal.id)
-                          }
-                        }}
-                        aria-label="Excluir meta"
-                      >
-                        <Trash2 className="size-4 text-red-400" />
-                      </button>
+                      <ContextActions label={`Ações de ${goal.title}`} disabled={busy} actions={[
+                        { label: "Editar", run: () => openGoal(goal) },
+                        { label: "Arquivar", destructive: true, run: () => {
+                          if (window.confirm("Arquivar esta meta?")) void deleteGoal(goal.id)
+                        } },
+                      ]} />
                     </div>
                   </div>
 

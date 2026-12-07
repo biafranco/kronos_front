@@ -22,6 +22,7 @@ export interface HabitHistory {
 }
 
 export interface HabitStats {
+  nextScheduledDate?: string | null
   currentStreak: number
   bestStreak: number
   scheduledToday: boolean

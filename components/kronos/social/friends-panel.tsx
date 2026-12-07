@@ -2,8 +2,8 @@
 
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
-import { socialApi, type Profile, type SearchPerson } from "@/lib/api/social"
-import { Actions, Empty, Feedback, Field, input, Panel, useSocial } from "./social-ui"
+import { socialApi, type Friends, type Profile, type SearchPerson } from "@/lib/api/social"
+import { Actions, Empty, Feedback, Field, input, Panel, useSocial, appendPage } from "./social-ui"
 
 export function FriendsPanel() {
   const social = useSocial(socialApi.friends)
@@ -13,6 +13,15 @@ export function FriendsPanel() {
   const [searched, setSearched] = useState("")
   const [searching, setSearching] = useState(false)
   const [profile, setProfile] = useState<Profile>()
+
+  function loadMore(section: "friends" | "incoming" | "outgoing" | "blocked") {
+    const last = social.data?.[section].at(-1)
+    if (!last) return
+    void social.next<Friends[keyof Friends][number]>(section, last.id, async after => (await socialApi.friends(section, after))[section], (current, page) => ({
+      ...current,
+      [section]: appendPage<Friends[keyof Friends][number]>(current[section], page),
+    }))
+  }
 
   async function search(value: string) {
     setSearching(true)
@@ -88,6 +97,9 @@ export function FriendsPanel() {
             <Button type="button" variant="destructive" disabled={social.busy} onClick={() => block(person.id)}>Bloquear</Button>
           </Actions>
         </div>)}
+        {social.data.friends.length >= 50 && !social.end.includes("friends") && (
+          <Button type="button" variant="outline" disabled={social.busy} onClick={() => loadMore("friends")}>Carregar mais</Button>
+        )}
       </Panel>
       <Panel title="Solicitações recebidas">
         {!social.data.incoming.length && <Empty>Nenhuma solicitação recebida.</Empty>}
@@ -98,6 +110,9 @@ export function FriendsPanel() {
             <Button type="button" variant="outline" disabled={social.busy} onClick={() => void social.mutate(() => socialApi.decideFriend(id, false), "Solicitação recusada.", refreshSearch)}>Recusar solicitação</Button>
           </Actions>
         </div>)}
+        {social.data.incoming.length >= 50 && !social.end.includes("incoming") && (
+          <Button type="button" variant="outline" disabled={social.busy} onClick={() => loadMore("incoming")}>Carregar mais</Button>
+        )}
       </Panel>
       <Panel title="Solicitações enviadas">
         {!social.data.outgoing.length && <Empty>Nenhuma solicitação enviada.</Empty>}
@@ -105,6 +120,9 @@ export function FriendsPanel() {
           <p className="text-sm">{person.name} · @{person.username}</p>
           <Button type="button" variant="outline" disabled={social.busy} onClick={() => void social.mutate(() => socialApi.removeFriend(id), "Solicitação cancelada.", refreshSearch)}>Cancelar solicitação</Button>
         </div>)}
+        {social.data.outgoing.length >= 50 && !social.end.includes("outgoing") && (
+          <Button type="button" variant="outline" disabled={social.busy} onClick={() => loadMore("outgoing")}>Carregar mais</Button>
+        )}
       </Panel>
       <Panel title="Pessoas bloqueadas">
         {!social.data.blocked.length && <Empty>Nenhuma pessoa bloqueada.</Empty>}
@@ -112,6 +130,9 @@ export function FriendsPanel() {
           <p className="text-sm">{person.name} · @{person.username}</p>
           <Button type="button" variant="outline" disabled={social.busy} onClick={() => void social.mutate(() => socialApi.unblock(person.id), "Pessoa desbloqueada.", refreshSearch)}>Desbloquear</Button>
         </div>)}
+        {social.data.blocked.length >= 50 && !social.end.includes("blocked") && (
+          <Button type="button" variant="outline" disabled={social.busy} onClick={() => loadMore("blocked")}>Carregar mais</Button>
+        )}
       </Panel>
     </>}
   </div>

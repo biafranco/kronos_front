@@ -7,9 +7,9 @@ import type {
 } from "@/lib/types/ai";
 
 export const aiApi = {
-  listConversations() {
+  listConversations(after?: string) {
     return apiFetch<AIConversation[]>(
-      "/ai/conversations"
+      `/ai/conversations?limit=30${after ? `&after=${encodeURIComponent(after)}` : ""}`
     );
   },
 

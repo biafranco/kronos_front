@@ -3,7 +3,7 @@
 import { useState, type FormEvent } from "react"
 import { Button } from "@/components/ui/button"
 import { socialApi, type Group, type GroupData, type GroupDetails, type GroupRole } from "@/lib/api/social"
-import { Actions, Empty, Feedback, Field, input, Panel, useSocial } from "./social-ui"
+import { Actions, Empty, Feedback, Field, input, Panel, useSocial, appendPage } from "./social-ui"
 
 const roleLabel = { OWNER: "Proprietário", ADMIN: "Admin", MEMBER: "Membro" }
 const loadGroups = async () => {
@@ -115,10 +115,10 @@ export function GroupsPanel({ userId }: { userId: string }) {
         {canManage && <Button type="button" variant="outline" onClick={() => setForm("edit")}>Editar grupo</Button>}
         {group.role === "OWNER"
           ? <Button type="button" variant="destructive" disabled={social.busy} onClick={() => {
-              if (window.confirm("Excluir este grupo e suas competições?")) void social.mutate(
-                () => socialApi.removeGroup(group.id), "Grupo excluído.", () => { setGroup(undefined); setForm(null) },
+              if (window.confirm("Arquivar este grupo e preservar o histórico de competições?")) void social.mutate(
+                () => socialApi.removeGroup(group.id), "Grupo arquivado.", () => { setGroup(undefined); setForm(null) },
               )
-            }}>Excluir grupo</Button>
+            }}>Arquivar grupo</Button>
           : <Button type="button" variant="destructive" disabled={social.busy} onClick={() => {
               if (window.confirm("Sair deste grupo?")) void social.mutate(
                 () => socialApi.leave(group.id), "Você saiu do grupo.", async () => {
@@ -136,6 +136,13 @@ export function GroupsPanel({ userId }: { userId: string }) {
           <option value="">Selecione um amigo</option>
           {invitees.map(({ person }) => <option value={person.id} key={person.id}>{person.name} · @{person.username}</option>)}
         </select></Field>
+        {(social.data?.friends.length ?? 0) >= 50 && !social.end.includes("invitees") && (
+          <Button type="button" variant="outline" disabled={social.busy} onClick={() => {
+            const last = social.data?.friends.at(-1)
+            if (last) void social.next("invitees", last.id, async after => (await socialApi.friends("friends", after)).friends,
+              (current, page) => ({ ...current, friends: appendPage(current.friends, page) }))
+          }}>Carregar mais amigos</Button>
+        )}
         <Button type="submit" disabled={!inviteId || social.busy}>Convidar amigo</Button>
         {!invitees.length && <Empty>Adicione amigos para convidá-los ao grupo.</Empty>}
       </form>}
@@ -164,6 +171,14 @@ export function GroupsPanel({ userId }: { userId: string }) {
           <div className="min-w-0"><p className="break-words text-sm">{item.name}</p><Empty>{roleLabel[item.role]} · {item._count.members} participantes</Empty></div>
           <Button type="button" variant="outline" onClick={() => void open(item.id)}>Ver grupo</Button>
         </div>)}
+        {social.data.groups.length >= 50 && !social.end.includes("groups") && (
+          <Button type="button" variant="outline" disabled={social.busy} onClick={() => {
+            const last = social.data?.groups.at(-1)
+            if (last) void social.next("groups", last.id, socialApi.groups, (current, page) => ({
+              ...current, groups: appendPage(current.groups, page),
+            }))
+          }}>Carregar mais grupos</Button>
+        )}
       </Panel>
       <Panel title="Convites de grupo">
         {!social.data.invitations.length && <Empty>Nenhum convite pendente.</Empty>}

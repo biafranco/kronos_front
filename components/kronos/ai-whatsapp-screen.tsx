@@ -70,6 +70,11 @@ export function AIWhatsAppScreen() {
             <button type="button" disabled={busy} onClick={async () => { await ai.selectConversation(conversation.id); setShowHistory(false); setInput(""); }} className="flex-1 min-w-0 truncate text-left p-2 text-xs">{conversation.title || "Nova conversa"}</button>
             <button type="button" aria-label="Excluir conversa" disabled={busy} onClick={async () => { if (window.confirm("Excluir esta conversa do histórico?")) await ai.removeConversation(conversation.id); }} className="p-2 text-muted-foreground hover:text-destructive"><Trash2 className="size-3.5" /></button>
           </div>)}
+          {ai.moreConversations && (
+            <button type="button" className="p-2 text-xs underline" disabled={busy} onClick={() => void ai.loadMoreConversations()}>
+              Carregar mais conversas
+            </button>
+          )}
         </div>}
         <div className="px-5 mb-2 flex gap-2 overflow-x-auto pb-1 shrink-0">
           {quickSuggestions.map(s => <button key={s} type="button" disabled={busy} onClick={() => setInput(s)} className="px-3 py-1.5 rounded-full bg-card border border-border text-xs text-muted-foreground whitespace-nowrap disabled:opacity-50">{s}</button>)}

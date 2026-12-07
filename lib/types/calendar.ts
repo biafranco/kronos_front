@@ -19,6 +19,8 @@ export interface CalendarItem {
   description: string | null
   type: CalendarItemType
   source: CalendarItemSource
+  origin: Origin
+  revision: number | null
   startsAt: string
   endsAt: string | null
   allDay: boolean
@@ -28,6 +30,7 @@ export interface CalendarItem {
   conflict: boolean
   conflictIds: string[]
   date: string
+  occurrenceDate?: string
 }
 
 export interface CalendarDay {
@@ -54,6 +57,8 @@ export interface Event {
   startsAt: string
   endsAt: string
   allDay: boolean
+  revision: number
+  warnings?: string[]
   origin: Origin
   categoryId: string | null
   category: Category | null
@@ -61,8 +66,8 @@ export interface Event {
 
 export interface CreateEventData {
   title: string
-  description?: string
-  location?: string
+  description?: string | null
+  location?: string | null
   startsAt: string
   endsAt: string
   allDay?: boolean
@@ -70,10 +75,13 @@ export interface CreateEventData {
 }
 
 export type UpdateEventData =
-  Partial<CreateEventData>
+  Partial<CreateEventData> & { revision?: number }
 
 export interface CalendarEntry {
   id: string
+  origin: Origin
+  revision: number
+  warnings?: string[]
   startsAt: string
   endsAt: string
   taskId: string | null
@@ -90,6 +98,7 @@ export interface CreateCalendarEntryData {
 }
 
 export interface UpdateCalendarEntryData {
+  revision?: number
   startsAt?: string
   endsAt?: string
 }

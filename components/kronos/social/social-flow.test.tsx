@@ -9,9 +9,17 @@ type Account = "owner" | "friend" | "guest"
 type Identity = { id: string; name: string; username: string; email: string; timezone: string; onboardedAt?: string }
 const state = vi.hoisted(() => ({ account: "owner" as Account, user: null as Identity | null, refreshUser: async () => {} }))
 vi.mock("@/components/providers/auth-provider", () => ({ useAuth: () => ({ user: state.user, refreshUser: state.refreshUser, logout: vi.fn() }) }))
-vi.mock("@/lib/auth/keycloak", () => ({ getKeycloak: () => ({
-  authenticated: true, updateToken: async () => false, token: state.account,
-}) }))
+vi.mock("@/lib/api/client", async (original) => {
+  const client = await original<typeof import("@/lib/api/client")>()
+  return {
+    ...client,
+    apiFetch: client.createApiClient((path, options) => {
+      const headers = new Headers(options.headers)
+      headers.set("Authorization", `Bearer ${state.account}`)
+      return fetch(`${fixture!.url}${path}`, { ...options, headers })
+    }),
+  }
+})
 vi.mock("@/hooks/use-gamification", () => ({ useGamification: () => ({ reload: vi.fn() }) }))
 vi.mock("../dashboard", () => ({ Dashboard: () => <h1>Início</h1> }))
 
@@ -37,7 +45,7 @@ function login(account: Account) {
   state.user = fixture!.people[account]
   render(<AppShell />)
   click("Perfil")
-  click("Social")
+  fireEvent.click(screen.getByRole("button", { name: /^Social\b/ }))
 }
 
 async function searchPerson(account: Account) {
@@ -122,7 +130,8 @@ describe.skipIf(!fixture)("Social pela navegação, com API HTTP e PostgreSQL", 
     click("1 a 2 horas")
     click("Continuar")
     click("Concluir configuração")
-    await clickWhenReady("Social")
+    await clickWhenReady("Perfil")
+    fireEvent.click(await screen.findByRole("button", { name: /^Social\b/ }))
     await screen.findByText("Busque uma pessoa em Adicionar amigos para começar.")
     click("Competições")
     await clickWhenReady("Criar competição")
@@ -262,7 +271,7 @@ describe.skipIf(!fixture)("Social pela navegação, com API HTTP e PostgreSQL", 
     click("Competições")
     click("Histórico")
     await clickWhenReady("Ver resultados")
-    await heading("Resultado final")
+    await heading("Resultado histórico não consolidado")
     expect(await screen.findByText("3 pontos")).toBeTruthy()
 
     login("owner")
@@ -298,8 +307,8 @@ describe.skipIf(!fixture)("Social pela navegação, com API HTTP e PostgreSQL", 
     login("guest")
     click("Grupos")
     await openGroup(publicName)
-    click("Excluir grupo")
-    await screen.findByText("Grupo excluído.")
+    click("Arquivar grupo")
+    await screen.findByText("Grupo arquivado.")
     expect(region("Meus grupos").queryByText(publicName)).toBeNull()
   }, 180_000)
 })

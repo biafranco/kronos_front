@@ -38,6 +38,7 @@ export interface Task {
   categoryId: string | null
   category: Category | null
   subtasks: Subtask[]
+  archivedAt?: string | null
   createdAt: string
   updatedAt: string
 }

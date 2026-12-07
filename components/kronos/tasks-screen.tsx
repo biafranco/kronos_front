@@ -1,15 +1,22 @@
 "use client"
 
 import { useState } from "react"
+import { DateTime } from "luxon"
+import { useAuth } from "@/components/providers/auth-provider"
+import { dateTimeField, readDateTimeField } from "@/lib/calendar-time"
 import {
   Plus, Search, ChevronDown, Clock, Check,
-  Trash2, ChevronRight, Pencil, X, Bot,
+  Trash2, ChevronRight, Bot,
 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
+import { Modal } from "@/components/ui/modal"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { cn } from "@/lib/utils"
+import { TaskHistory } from "./task-history"
+import { ContextActions } from "@/components/ui/context-actions"
+import { tasksApi } from "@/lib/api/tasks"
 import { useTasks } from "@/hooks/use-tasks"
 import type { Task, Priority } from "@/lib/types/task"
 
@@ -28,37 +35,13 @@ const priorityColor = {
 const inputClass =
   "w-full bg-muted rounded-xl px-3 py-2.5 text-sm border border-border outline-none"
 
-function formatDeadline(value: string | null) {
+function formatDeadline(value: string | null, timezone: string) {
   if (!value) return "Sem prazo"
-
-  const date = new Date(value)
-  const today = new Date()
-  const tomorrow = new Date()
-
-  tomorrow.setDate(today.getDate() + 1)
-
-  if (date.toDateString() === today.toDateString()) {
-    return "Hoje"
-  }
-
-  if (date.toDateString() === tomorrow.toDateString()) {
-    return "Amanhã"
-  }
-
-  return date.toLocaleDateString("pt-BR", {
-    day: "2-digit",
-    month: "short",
-  })
-}
-
-function toLocalDateTime(value: string | null) {
-  if (!value) return ""
-
-  const date = new Date(value)
-
-  return new Date(
-    date.getTime() - date.getTimezoneOffset() * 60000
-  ).toISOString().slice(0, 16)
+  const date = DateTime.fromISO(value, { zone: timezone })
+  const today = DateTime.now().setZone(timezone)
+  if (date.hasSame(today, "day")) return "Hoje"
+  if (date.hasSame(today.plus({ days: 1 }), "day")) return "Amanhã"
+  return date.setLocale("pt-BR").toFormat("dd MMM")
 }
 
 export function TasksScreen({
@@ -66,6 +49,8 @@ export function TasksScreen({
 }: {
         onNavigate: (s: string, taskId?: string) => void
 }) {
+  const { user } = useAuth()
+  const timezone = user?.timezone ?? "America/Sao_Paulo"
   const {
     tasks,
     categories,
@@ -83,6 +68,7 @@ export function TasksScreen({
 
   const [activeFilter, setActiveFilter] = useState("Todas")
   const [search, setSearch] = useState("")
+  const [showHistory, setShowHistory] = useState(false)
   const [expandedTask, setExpandedTask] = useState<string | null>(null)
 
   const [showAddModal, setShowAddModal] = useState(false)
@@ -93,6 +79,7 @@ export function TasksScreen({
   const [priority, setPriority] = useState<Priority>("MEDIUM")
   const [categoryId, setCategoryId] = useState("")
   const [dueAt, setDueAt] = useState("")
+  const [deadlineError, setDeadlineError] = useState("")
   const [estimatedMinutes, setEstimatedMinutes] = useState("")
   const [subtaskTitle, setSubtaskTitle] = useState("")
 
@@ -103,7 +90,6 @@ export function TasksScreen({
     { id: "Hoje", name: "Hoje" },
     { id: "Alta", name: "Alta" },
     { id: "Pendentes", name: "Pendentes" },
-    { id: "Concluídas", name: "Concluídas" },
     ...categories.map((category) => ({
       id: category.id,
       name: category.name,
@@ -111,6 +97,7 @@ export function TasksScreen({
   ]
 
   const filtered = tasks.filter((task) => {
+    if (task.status === "COMPLETED") return false
     const query = search.trim().toLowerCase()
 
     const matchesSearch =
@@ -124,7 +111,7 @@ export function TasksScreen({
       case "Todas":
         return true
       case "Hoje":
-        return formatDeadline(task.dueAt) === "Hoje"
+        return formatDeadline(task.dueAt, timezone) === "Hoje"
       case "Alta":
         return task.priority === "HIGH"
       case "Pendentes":
@@ -132,8 +119,6 @@ export function TasksScreen({
           task.status === "PENDING" ||
           task.status === "IN_PROGRESS"
         )
-      case "Concluídas":
-        return task.status === "COMPLETED"
       default:
         return task.categoryId === activeFilter
     }
@@ -166,7 +151,8 @@ export function TasksScreen({
     setDescription(task?.description ?? "")
     setPriority(task?.priority ?? "MEDIUM")
     setCategoryId(task?.categoryId ?? "")
-    setDueAt(toLocalDateTime(task?.dueAt ?? null))
+    setDueAt(dateTimeField(task?.dueAt, timezone))
+    setDeadlineError("")
     setEstimatedMinutes(
       task?.estimatedMinutes?.toString() ?? ""
     )
@@ -176,13 +162,20 @@ export function TasksScreen({
   function saveTask() {
     if (!title.trim()) return
 
+    const deadline = readDateTimeField(dueAt, timezone, editingTask?.dueAt)
+    if (deadline === undefined) {
+      setDeadlineError("Informe um prazo válido no seu fuso horário.")
+      return
+    }
+    setDeadlineError("")
+
     void runAction(async () => {
       const data = {
         title: title.trim(),
         description: description.trim() || null,
         priority,
         categoryId: categoryId || null,
-        dueAt: dueAt ? new Date(dueAt).toISOString() : null,
+        dueAt: deadline,
         estimatedMinutes: estimatedMinutes
           ? Number(estimatedMinutes)
           : null,
@@ -231,6 +224,11 @@ export function TasksScreen({
         </Button>
       </div>
 
+      <div className="mx-5 mb-4 flex gap-2" role="group" aria-label="Listas de tarefas">
+        <Button variant={!showHistory ? "secondary" : "ghost"} aria-pressed={!showHistory} className="min-h-11" onClick={() => setShowHistory(false)}>Em aberto</Button>
+        <Button variant={showHistory ? "secondary" : "ghost"} aria-pressed={showHistory} className="min-h-11" onClick={() => setShowHistory(true)}>Histórico</Button>
+      </div>
+      {showHistory ? <TaskHistory timezone={timezone} onReopen={async id => { await tasksApi.complete(id, false); await reload() }} /> : <>
       {/* Progress */}
       <div className="px-5 mb-4">
         <div className="bg-card border border-border rounded-2xl p-4 flex items-center gap-4">
@@ -244,7 +242,7 @@ export function TasksScreen({
               </span>
             </div>
 
-            <Progress value={progress} className="h-2" />
+            <Progress aria-label="Progresso geral das tarefas" value={progress} className="h-2" />
           </div>
 
           <div className="text-right">
@@ -264,6 +262,7 @@ export function TasksScreen({
           <Search className="size-3.5 text-muted-foreground" />
 
           <input
+            aria-label="Buscar tarefa"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Buscar tarefa..."
@@ -350,6 +349,7 @@ export function TasksScreen({
                 <div className="flex items-start gap-3">
 
                   <button
+                    aria-label={`${completed ? "Reabrir" : "Concluir"} ${task.title}`}
                     disabled={busy}
                     onClick={() =>
                       void runAction(() => toggleTask(task))
@@ -392,14 +392,14 @@ export function TasksScreen({
                       </div>
 
                       <span className="text-xs text-muted-foreground">
-                        · {formatDeadline(task.dueAt)}
+                        · {formatDeadline(task.dueAt, timezone)}
                       </span>
 
                       {task.dueAt && (
                         <span className="text-xs text-muted-foreground">
                           {new Date(task.dueAt).toLocaleTimeString(
                             "pt-BR",
-                            { hour: "2-digit", minute: "2-digit" }
+                            { hour: "2-digit", minute: "2-digit", timeZone: timezone }
                           )}
                         </span>
                       )}
@@ -415,6 +415,7 @@ export function TasksScreen({
                     {subTotal > 0 && (
                       <div className="mt-2 flex items-center gap-2">
                         <Progress
+                          aria-label="Progresso das subtarefas"
                           value={(subDone / subTotal) * 100}
                           className="h-1 flex-1"
                         />
@@ -436,6 +437,18 @@ export function TasksScreen({
                       {priorityLabel[task.priority]}
                     </Badge>
 
+                    <ContextActions label={`Ações de ${task.title}`} disabled={busy} actions={[
+                      { label: "Editar", run: () => openModal(task) },
+                      { label: "Concluir", run: () => void runAction(() => toggleTask(task)) },
+                      ...(task.status !== "CANCELLED" ? [
+                        { label: "Planejar no calendário", run: () => onNavigate("calendar", task.id) },
+                        { label: "Iniciar foco", run: () => onNavigate("focus", task.id) },
+                      ] : []),
+                      { label: "Arquivar", run: () => {
+                        if (window.confirm("Arquivar esta tarefa? Ela continuará acessível no histórico."))
+                          void runAction(() => deleteTask(task.id))
+                      } },
+                    ]} />
                     <button
                       onClick={() => {
                         setExpandedTask(
@@ -443,7 +456,8 @@ export function TasksScreen({
                         )
                         setSubtaskTitle("")
                       }}
-                      className="size-6 rounded-lg bg-muted flex items-center justify-center"
+                      className="size-11 rounded-lg bg-muted flex items-center justify-center"
+                      aria-label="Detalhes e subtarefas" aria-expanded={isExpanded}
                     >
                       <ChevronDown
                         className={cn(
@@ -470,27 +484,6 @@ export function TasksScreen({
                         Subtarefas
                       </p>
 
-                      <div className="flex gap-3">
-                        <button
-                          disabled={busy}
-                          onClick={() => openModal(task)}
-                          aria-label="Editar tarefa"
-                        >
-                          <Pencil className="size-3.5 text-muted-foreground" />
-                        </button>
-
-                        <button
-                          disabled={busy}
-                          aria-label="Excluir tarefa"
-                          onClick={() => {
-                            if (window.confirm("Excluir esta tarefa?")) {
-                              void runAction(() => deleteTask(task.id))
-                            }
-                          }}
-                        >
-                          <Trash2 className="size-3.5 text-red-400" />
-                        </button>
-                      </div>
                     </div>
 
                     {task.subtasks.map((sub) => (
@@ -586,39 +579,20 @@ export function TasksScreen({
         })}
       </div>
 
+      </>}
+
       {/* Modal */}
       {showAddModal && (
-        <div
-          className="absolute inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-end"
-          onClick={(e) => {
-            if (e.target === e.currentTarget && !busy) {
-              setShowAddModal(false)
-            }
-          }}
-        >
+        <Modal title={editingTask ? "Editar tarefa" : "Nova tarefa"} busy={busy} onClose={() => setShowAddModal(false)}>
           <form
             onSubmit={(e) => {
               e.preventDefault()
               saveTask()
             }}
-            className="w-full max-h-full overflow-y-auto bg-card border-t border-border rounded-t-3xl p-5 flex flex-col gap-3"
+            className="flex flex-col gap-3"
           >
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold">
-                {editingTask ? "Editar tarefa" : "Nova tarefa"}
-              </h3>
-
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setShowAddModal(false)}
-              >
-                <X className="size-4 text-muted-foreground" />
-              </button>
-            </div>
-
             <input
-              autoFocus
+              aria-label="Título da tarefa"
               required
               maxLength={200}
               value={title}
@@ -630,6 +604,7 @@ export function TasksScreen({
             <textarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
+              aria-label="Descrição"
               placeholder="Descrição (opcional)"
               rows={2}
               className={inputClass}
@@ -692,8 +667,8 @@ export function TasksScreen({
               />
             </label>
 
-            {error && (
-              <p className="text-xs text-red-400">{error}</p>
+            {(deadlineError || error) && (
+              <p className="text-xs text-red-400">{deadlineError || error}</p>
             )}
 
             <Button
@@ -708,7 +683,7 @@ export function TasksScreen({
                   : "Criar tarefa"}
             </Button>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   )

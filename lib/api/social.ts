@@ -29,7 +29,7 @@ export type Competition = {
   status: "OPEN" | "ACTIVE" | "FINISHED" | "CANCELLED"; targetScore: number | null; group: { id: string; name: string }
 }
 export type CompetitionDetails = Competition & {
-  rules: Rule[]; stakes: (Stake & { id: string })[]; participating: boolean; checkedInToday: boolean; ownUserId: string
+  canFinalize: boolean; provisionalLegacy: boolean; rules: Rule[]; stakes: (Stake & { id: string })[]; participating: boolean; checkedInToday: boolean; ownUserId: string
   ranking: { user: Person; score: number; rank: number; breakdown?: { metric: Metric; units: number; points: number }[] }[]
 }
 
@@ -37,7 +37,12 @@ function write(path: string, method: "POST" | "PATCH" | "DELETE", body?: unknown
   return apiFetch<{ id: string }>(`/social${path}`, { method, ...(body !== undefined && { body: JSON.stringify(body) }) })
 }
 export const socialApi = {
-  friends: () => apiFetch<Friends>("/social/friends"),
+  friends: (section?: keyof Friends, after?: string) => {
+    const query = new URLSearchParams()
+    if (section) query.set("section", section)
+    if (after) query.set("after", after)
+    return apiFetch<Friends>(`/social/friends?${query}`)
+  },
   people: (q: string) => apiFetch<SearchPerson[]>(`/social/people?q=${encodeURIComponent(q)}`),
   profile: (id: string) => apiFetch<Profile>(`/social/people/${id}`),
   request: (userId: string) => write("/friends/requests", "POST", { userId }),
@@ -45,7 +50,7 @@ export const socialApi = {
   removeFriend: (id: string) => write(`/friends/${id}`, "DELETE"),
   block: (id: string) => write(`/blocks/${id}`, "POST"),
   unblock: (id: string) => write(`/blocks/${id}`, "DELETE"),
-  groups: () => apiFetch<Membership[]>("/social/groups"),
+  groups: (after?: string) => apiFetch<Membership[]>(`/social/groups${after ? `?after=${encodeURIComponent(after)}` : ""}`),
   publicGroups: (q: string) => apiFetch<Group[]>(`/social/groups/public?q=${encodeURIComponent(q)}`),
   group: (id: string) => apiFetch<GroupDetails>(`/social/groups/${id}`),
   createGroup: (data: GroupData) => write("/groups", "POST", data),
@@ -58,9 +63,10 @@ export const socialApi = {
   invitations: () => apiFetch<Invitation[]>("/social/invitations"),
   invite: (id: string, userId: string) => write(`/groups/${id}/invitations`, "POST", { userId }),
   decideInvite: (id: string, accept: boolean) => write(`/invitations/${id}`, "PATCH", { accept }),
-  competitions: () => apiFetch<Competition[]>("/social/competitions"),
+  competitions: (after?: string) => apiFetch<Competition[]>(`/social/competitions${after ? `?after=${encodeURIComponent(after)}` : ""}`),
   competition: (id: string) => apiFetch<CompetitionDetails>(`/social/competitions/${id}`),
   createCompetition: (data: CompetitionData) => write("/competitions", "POST", data),
+  finalize: (id: string) => apiFetch<CompetitionDetails>(`/social/competitions/${id}/finalize`, { method: "POST" }),
   participate: (id: string) => write(`/competitions/${id}/participants`, "POST", { accepted: true }),
   checkIn: (id: string) => write(`/competitions/${id}/check-ins`, "POST"),
 }

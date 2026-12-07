@@ -38,11 +38,11 @@ export interface UserPreferences {
   socialNotifications: boolean;
   aiEnabled: boolean;
   shareStats: boolean;
+  discoverableByEmail: boolean;
 }
 
 export interface User {
   id: string;
-  keycloakId: string;
   username: string;
   email: string;
   name: string;

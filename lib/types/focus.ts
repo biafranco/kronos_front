@@ -17,6 +17,8 @@ export interface FocusSession {
   endedAt: string | null
   taskId: string | null
   subtaskId: string | null
+  task?: { title: string } | null
+  subtask?: { title: string } | null
   createdAt: string
   updatedAt: string
 }

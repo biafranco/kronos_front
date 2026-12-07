@@ -6,8 +6,8 @@ import type {
 } from "@/lib/types/focus"
 
 export const focusApi = {
-  list: () =>
-    apiFetch<FocusSession[]>("/focus/sessions"),
+  list: (after?: string) =>
+    apiFetch<FocusSession[]>(`/focus/sessions${after ? `?after=${encodeURIComponent(after)}` : ""}`),
 
   active: () =>
     apiFetch<FocusSession | null>("/focus/active"),

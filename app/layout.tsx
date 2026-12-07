@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from 'next'
+import { connection } from 'next/server'
 import { Geist, Geist_Mono } from 'next/font/google'
 import { AuthProvider } from "@/components/providers/auth-provider";
 import './globals.css'
@@ -10,7 +11,7 @@ const geistMono = Geist_Mono({
 })
 
 export const metadata: Metadata = {
-  title: 'EntreTempo — Organize o que importa',
+  title: 'Kronos — Organize o que importa',
   description:
     'Organize tarefas, hábitos, metas e compromissos no seu ritmo.',
   generator: 'v0.app',
@@ -21,15 +22,14 @@ export const viewport: Viewport = {
   themeColor: '#0f111a',
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
 }
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode
 }>) {
+  await connection()
   return (
     <html
       lang="pt-BR"

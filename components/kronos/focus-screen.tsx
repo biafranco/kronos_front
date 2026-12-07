@@ -1,12 +1,13 @@
 "use client"
 
-import { useState, useEffect, useRef } from "react"
+import { useState, useEffect, useRef, useCallback } from "react"
 import {
   Play, Pause, RotateCcw, Check,
   ChevronRight, Bot, SkipForward, ArrowLeft,
 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { cn } from "@/lib/utils"
 import { tasksApi } from "@/lib/api/tasks"
@@ -53,6 +54,11 @@ export function FocusScreen({
   onNavigate,
 }: FocusScreenProps) {
   const [task, setTask] = useState<Task | null>(null)
+  const [chosenTaskId, setChosenTaskId] = useState(taskId ?? "")
+  const [chosenSubtaskId, setChosenSubtaskId] = useState("")
+  const [options, setOptions] = useState<Task[] | null>(null)
+  const [query, setQuery] = useState("")
+
   const [session, setSession] = useState<FocusSession | null>(null)
   const [phase, setPhase] = useState<FocusPhase>("FOCUS")
   const [seconds, setSeconds] = useState(durations.FOCUS)
@@ -63,10 +69,15 @@ export function FocusScreen({
 
   const actionLock = useRef(false)
   const completionAttempt = useRef<string | null>(null)
+  const focusChannel = useRef<BroadcastChannel | null>(null)
+  const operationVersion = useRef(0)
+  const refreshAfterAction = useRef(false)
+  const refreshActive = useRef<(() => Promise<void>) | null>(null)
 
   const running = session?.status === "RUNNING"
 
-  const subtasks = task?.subtasks ?? []
+  const selectedTask = options?.find(option => option.id === chosenTaskId) ?? (task?.id === chosenTaskId ? task : null)
+  const subtasks = selectedTask?.subtasks ?? []
   const doneTasks = subtasks.filter(
     (sub) => sub.completedAt
   ).length
@@ -78,7 +89,7 @@ export function FocusScreen({
     : 0
 
   const activeTask = subtasks.find(
-    (sub) => !sub.completedAt
+    (sub) => sub.id === (session?.subtaskId ?? chosenSubtaskId)
   )
 
   const totalSeconds =
@@ -91,16 +102,16 @@ export function FocusScreen({
   const secs = seconds % 60
 
   const differentTask =
-    session !== null && session.taskId !== taskId
+    session !== null && taskId !== null && session.taskId !== taskId
 
-  function applySession(value: FocusSession | null) {
+  const applySession = useCallback((value: FocusSession | null) => {
     setSession(value)
 
     if (value) {
       setPhase(value.phase)
       setSeconds(remainingSeconds(value))
     }
-  }
+  }, [])
 
   // Carregar tarefa e recuperar sessão ativa
   useEffect(() => {
@@ -139,7 +150,48 @@ export function FocusScreen({
     return () => {
       cancelled = true
     }
-  }, [taskId])
+  }, [taskId, applySession])
+
+  useEffect(() => {
+    if (loading) return
+
+    let mounted = true
+    let latestRequest = 0
+    const channel = typeof BroadcastChannel === "undefined"
+      ? null
+      : new BroadcastChannel("kronos-focus")
+    focusChannel.current = channel
+
+    async function refreshSession() {
+      if (actionLock.current) {
+        refreshAfterAction.current = true
+        return
+      }
+      const request = ++latestRequest
+      const operation = operationVersion.current
+      try {
+        const active = await focusApi.active()
+        if (!mounted || request !== latestRequest || operation !== operationVersion.current) return
+        applySession(active)
+        if (!active) setSeconds(durations[phase])
+        else if (remainingSeconds(active) > 0) completionAttempt.current = null
+      } catch {
+        // A background refresh can fail offline. Keep the last known session.
+      }
+    }
+
+    refreshActive.current = refreshSession
+    if (channel) channel.onmessage = () => void refreshSession()
+    const refreshOnFocus = () => void refreshSession()
+    window.addEventListener("focus", refreshOnFocus)
+    return () => {
+      mounted = false
+      focusChannel.current = null
+      refreshActive.current = null
+      channel?.close()
+      window.removeEventListener("focus", refreshOnFocus)
+    }
+  }, [applySession, loading, phase])
 
   // Atualizar cronômetro com base no horário do servidor
   useEffect(() => {
@@ -152,16 +204,28 @@ export function FocusScreen({
     return () => clearInterval(interval)
   }, [session])
 
-  async function runAction(action: () => Promise<void>) {
+  const runAction = useCallback(async (action: () => Promise<void>, changesSession = true) => {
     if (actionLock.current) return
 
     actionLock.current = true
+    operationVersion.current++
     setBusy(true)
     setError(null)
 
     try {
       await action()
+      if (changesSession) focusChannel.current?.postMessage("changed")
     } catch (err) {
+      if (changesSession) {
+        try {
+          const active = await focusApi.active()
+          applySession(active)
+          if (!active) setSeconds(durations[phase])
+          else if (remainingSeconds(active) > 0) completionAttempt.current = null
+        } catch {
+          // Keep the original error and allow a later refresh.
+        }
+      }
       setError(
         err instanceof Error
           ? err.message
@@ -170,8 +234,12 @@ export function FocusScreen({
     } finally {
       actionLock.current = false
       setBusy(false)
+      if (refreshAfterAction.current) {
+        refreshAfterAction.current = false
+        void refreshActive.current?.()
+      }
     }
-  }
+  }, [applySession, phase])
 
   // Finalizar automaticamente quando o tempo acabar
   useEffect(() => {
@@ -197,7 +265,7 @@ export function FocusScreen({
       setPhase(nextPhase)
       setSeconds(durations[nextPhase])
     })
-  }, [seconds, session, busy])
+  }, [seconds, session, busy, runAction])
 
   function toggleTimer() {
     void runAction(async () => {
@@ -226,7 +294,7 @@ export function FocusScreen({
         current = await focusApi.create({
           phase,
           plannedSeconds: durations[phase],
-          ...(taskId ? { taskId } : {}),
+          ...(chosenTaskId ? { taskId: chosenTaskId } : {}),
           ...(phase === "FOCUS" && activeTask
             ? { subtaskId: activeTask.id }
             : {}),
@@ -289,7 +357,7 @@ export function FocusScreen({
             }
           : previous
       )
-    })
+    }, false)
   }
 
   if (loading) {
@@ -320,7 +388,7 @@ export function FocusScreen({
         </Badge>
 
         <h1 className="text-lg font-bold text-foreground">
-          {task?.title ?? "Sessão de foco livre"}
+          {session?.task?.title ?? (session?.taskId && session.taskId !== selectedTask?.id ? "Sessão com tarefa vinculada" : selectedTask?.title) ?? "Sessão de foco livre"}
         </h1>
 
         {task && (
@@ -359,6 +427,32 @@ export function FocusScreen({
           )}
         </div>
       )}
+
+      {!session && <section className="mx-5 mb-4 space-y-2 rounded-xl border border-border bg-card p-3" aria-label="Atividade do foco">
+        <p className="text-sm font-semibold">Atividade</p>
+        {options === null ? <Button variant="outline" className="min-h-11" onClick={() => void runAction(async () => {
+          const tasks = await tasksApi.list()
+          setOptions(tasks.filter(option => option.status === "PENDING" || option.status === "IN_PROGRESS"))
+        }, false)}>Escolher atividade</Button> : <>
+          <input aria-label="Pesquisar tarefa" value={query} onChange={event => setQuery(event.target.value)}
+            className="min-h-11 w-full rounded-lg border border-border bg-background px-3 text-sm" />
+          <select aria-label="Tarefa do foco" value={chosenTaskId} onChange={event => { setChosenTaskId(event.target.value); setChosenSubtaskId("") }}
+            className="min-h-11 w-full rounded-lg border border-border bg-background px-2 text-sm">
+            <option value="">Sem atividade associada</option>
+            {options.filter(option => option.id === chosenTaskId || option.title.toLocaleLowerCase().includes(query.toLocaleLowerCase())).map(option =>
+              <option key={option.id} value={option.id}>{option.title}</option>)}
+          </select>
+        </>}
+        {subtasks.some(subtask => !subtask.completedAt) && <select aria-label="Subtarefa do foco" value={chosenSubtaskId} onChange={event => setChosenSubtaskId(event.target.value)}
+          className="min-h-11 w-full rounded-lg border border-border bg-background px-2 text-sm">
+          <option value="">Somente a tarefa</option>
+          {subtasks.filter(subtask => !subtask.completedAt).map(subtask => <option key={subtask.id} value={subtask.id}>{subtask.title}</option>)}
+        </select>}
+      </section>}
+      {session && <div className="mx-5 mb-3 space-y-1 text-sm" aria-live="polite">
+        <p>{running ? "Em andamento" : "Pausada"} · {Math.ceil(session.plannedSeconds / 60)} min planejados</p>
+        {session.subtask?.title && <p>{session.subtask.title}</p>}
+      </div>}
 
       {/* Existing session for another task */}
       {differentTask && (

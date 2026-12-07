@@ -8,21 +8,26 @@ import { useState } from "react"
 import { DateTime } from "luxon"
 
 import {
-  ChevronLeft,
-  ChevronRight,
   Plus,
   AlertTriangle,
   Pencil,
   Trash2,
   Check,
   Clock,
-  X,
   Loader2,
   CalendarDays,
+  CheckSquare,
+  Repeat,
+  Target,
 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
+import { readDateTimeField } from "@/lib/calendar-time"
+import { CalendarPeriod } from "@/components/ui/calendar-period"
+import { Modal } from "@/components/ui/modal"
+import { Feedback } from "@/components/ui/feedback"
+import { useCalendarPeriod } from "@/hooks/use-calendar-period"
 import { useCalendar } from "@/hooks/use-calendar"
 import { useAuth } from "@/components/providers/auth-provider"
 import { eventsApi } from "@/lib/api/events"
@@ -34,13 +39,9 @@ import type {
   CreateCalendarEntryData,
 } from "@/lib/types/calendar"
 
-const DAYS = [
-  "Dom", "Seg", "Ter", "Qua",
-  "Qui", "Sex", "Sáb",
-]
-
 const typeConfig = {
   event: {
+    icon: CalendarDays,
     color: "bg-[oklch(0.62_0.18_230)]",
     label: "Evento",
     text: "text-[oklch(0.62_0.18_230)]",
@@ -48,6 +49,7 @@ const typeConfig = {
     bg: "bg-[oklch(0.62_0.18_230/12%)]",
   },
   task: {
+    icon: CheckSquare,
     color: "bg-[oklch(0.65_0.16_155)]",
     label: "Tarefa",
     text: "text-[oklch(0.65_0.16_155)]",
@@ -55,6 +57,7 @@ const typeConfig = {
     bg: "bg-[oklch(0.65_0.16_155/12%)]",
   },
   habit: {
+    icon: Repeat,
     color: "bg-[oklch(0.70_0.18_55)]",
     label: "Hábito",
     text: "text-[oklch(0.70_0.18_55)]",
@@ -62,6 +65,7 @@ const typeConfig = {
     bg: "bg-[oklch(0.70_0.18_55/12%)]",
   },
   goal: {
+    icon: Target,
     color: "bg-[oklch(0.65_0.20_300)]",
     label: "Meta",
     text: "text-[oklch(0.65_0.20_300)]",
@@ -70,7 +74,6 @@ const typeConfig = {
   },
 }
 
-type View = "day" | "week" | "month"
 
 interface CalendarForm {
   type: CalendarItemType
@@ -112,24 +115,19 @@ function sourceLabel(item: CalendarItem) {
   }
 }
 
-export function CalendarScreen() {
+export function CalendarScreen({ taskToPlan = null }: { taskToPlan?: string | null }) {
   const { user } = useAuth()
 
   const timezone =
     user?.timezone ?? "America/Sao_Paulo"
 
-  const today = DateTime.now()
-    .setZone(timezone)
-    .toISODate()!
-
-  const [selectedDate, setSelectedDate] =
-    useState(today)
-
-  const [view, setView] =
-    useState<View>("day")
+  const {
+    today, selectedDate, setSelectedDate, view, setView, navigate,
+    selected, from, to, weekDays, monthDays,
+  } = useCalendarPeriod(timezone)
 
   const [modalOpen, setModalOpen] =
-    useState(false)
+    useState(Boolean(taskToPlan))
 
   const [editing, setEditing] =
     useState<CalendarItem | null>(null)
@@ -142,14 +140,14 @@ export function CalendarScreen() {
 
   const [form, setForm] =
     useState<CalendarForm>({
-      type: "event",
-      entityId: "",
+      type: taskToPlan ? "task" : "event",
+      entityId: taskToPlan ?? "",
       title: "",
       description: "",
       location: "",
       categoryId: "",
-      startsAt: "",
-      endsAt: "",
+      startsAt: `${selectedDate}T09:00`,
+      endsAt: `${selectedDate}T09:30`,
       allDay: false,
     })
 
@@ -158,30 +156,6 @@ export function CalendarScreen() {
     activity?: Task | Habit | Goal
     selectAfterCreate?: boolean
   } | null>(null)
-
-  const selected = DateTime.fromISO(
-    selectedDate,
-    { zone: timezone },
-  )
-
-  const monthStart = selected.startOf("month")
-  const monthEnd = selected.endOf("month")
-
-  const weekStart = selected
-    .startOf("day")
-    .minus({ days: selected.weekday % 7 })
-
-  const weekEnd = weekStart.plus({ days: 6 })
-
-  const rangeStart =
-    weekStart.toMillis() < monthStart.toMillis()
-      ? weekStart
-      : monthStart
-
-  const rangeEnd =
-    weekEnd.toMillis() > monthEnd.toMillis()
-      ? weekEnd
-      : monthEnd
 
   const {
     calendar,
@@ -192,6 +166,7 @@ export function CalendarScreen() {
     loading,
     busy,
     error,
+    warnings,
     reload,
     createEvent,
     updateEvent,
@@ -202,10 +177,7 @@ export function CalendarScreen() {
     toggleTask,
     logHabit,
     toggleGoal,
-  } = useCalendar(
-    rangeStart.toISODate()!,
-    rangeEnd.toISODate()!,
-  )
+  } = useCalendar(from, to)
 
   const dayMap = new Map(
     calendar?.days.map(
@@ -214,17 +186,11 @@ export function CalendarScreen() {
   )
 
   const currentDay = dayMap.get(selectedDate)
+  const [referenceTime] = useState(Date.now)
   const items = currentDay?.items ?? []
-
-  const weekDays = Array.from(
-    { length: 7 },
-    (_, i) => weekStart.plus({ days: i }),
-  )
-
-  const monthDays = Array.from(
-    { length: monthStart.daysInMonth ?? 30 },
-    (_, i) => monthStart.plus({ days: i }),
-  )
+  const nextItem = selectedDate === today ? items.find(item =>
+    !item.completed && !item.allDay && Date.parse(item.startsAt) >= referenceTime
+  ) : undefined
 
   const availableActivities =
     form.type === "task"
@@ -244,33 +210,6 @@ export function CalendarScreen() {
             title: goal.title,
           }))
 
-  function changeDate(direction: number) {
-    setSelectedDate((previous) => {
-      const date = DateTime.fromISO(previous, {
-        zone: timezone,
-      })
-
-      const next = date.plus(
-        view === "month"
-          ? { months: direction }
-          : view === "week"
-            ? { weeks: direction }
-            : { days: direction }
-      )
-
-      return next.toISODate()!
-    })
-  }
-
-  function changeMonth(direction: number) {
-    setSelectedDate((previous) =>
-      DateTime.fromISO(previous, {
-        zone: timezone,
-      })
-        .plus({ months: direction })
-        .toISODate()!
-    )
-  }
 
   function updateForm<K extends keyof CalendarForm>(
     key: K,
@@ -405,21 +344,17 @@ export function CalendarScreen() {
       return
     }
 
-    let start = DateTime.fromISO(
-      form.startsAt,
-      { zone: timezone },
-    )
+    const allDay = form.allDay && form.type === "event"
+    const startsAt = allDay ? form.startsAt : readDateTimeField(form.startsAt, timezone, editing?.startsAt)
+    const endsAt = allDay ? form.endsAt : readDateTimeField(form.endsAt, timezone, editing?.endsAt)
+    let start = DateTime.fromISO(startsAt ?? "", { zone: timezone })
+    let end = DateTime.fromISO(endsAt ?? "", { zone: timezone })
 
-    let end = DateTime.fromISO(
-      form.endsAt,
-      { zone: timezone },
-    )
-
-    if (form.allDay && form.type === "event") {
+    if (allDay) {
       start = start.startOf("day")
       end = end.startOf("day")
 
-      if (end.toMillis() <= start.toMillis()) {
+      if (end.toMillis() === start.toMillis()) {
         end = start.plus({ days: 1 })
       }
     }
@@ -453,7 +388,7 @@ export function CalendarScreen() {
       }
 
       success = editing
-        ? await updateEvent(editing.entityId, data)
+        ? await updateEvent(editing.entityId, { ...data, revision: editing.revision ?? undefined })
         : await createEvent(data)
     } else {
       const data: CreateCalendarEntryData = {
@@ -468,7 +403,7 @@ export function CalendarScreen() {
       success = editing
         ? await updateEntry(
             editing.id.replace("entry:", ""),
-            period,
+            { ...period, revision: editing.revision ?? undefined },
           )
         : await createEntry(data)
     }
@@ -485,10 +420,11 @@ export function CalendarScreen() {
     )) return
 
     if (item.source === "EVENT") {
-      await deleteEvent(item.entityId)
+      await deleteEvent(item.entityId, item.revision ?? undefined)
     } else if (item.source === "ENTRY") {
       await deleteEntry(
         item.id.replace("entry:", ""),
+        item.revision ?? undefined,
       )
     }
   }
@@ -519,10 +455,7 @@ export function CalendarScreen() {
 
       if (!habit) return
 
-      const occurrenceDate = DateTime.fromISO(
-        item.startsAt,
-        { zone: timezone },
-      ).toISODate()!
+      const occurrenceDate = item.occurrenceDate ?? item.date
 
       if (occurrenceDate > today) {
         setFormError(
@@ -618,6 +551,7 @@ export function CalendarScreen() {
               cfg.bg,
               cfg.text,
             )}>
+              <cfg.icon className="size-3" aria-hidden="true" />
               {cfg.label}
             </Badge>
 
@@ -638,81 +572,86 @@ export function CalendarScreen() {
             )}
           </div>
 
-          {item.description && (
-            <p className="text-xs text-muted-foreground mt-2 break-words">
-              {item.description}
-            </p>
-          )}
-
-          <div className="flex items-center flex-wrap gap-3 mt-2">
-            {item.type !== "event" && (
-              <button
-                disabled={busy || opening}
-                onClick={() => editActivity(item)}
-                className="flex items-center gap-1 text-xs text-primary"
-              >
-                <Pencil className="size-3.5" />
-                Editar atividade
-              </button>
+          <details className="mt-2 text-sm">
+            <summary className="min-h-8 cursor-pointer py-1 text-muted-foreground">Detalhes e ações</summary>
+            {item.description && (
+              <p className="text-xs text-muted-foreground mt-2 break-words">
+                {item.description}
+              </p>
             )}
 
-            {item.source === "ENTRY" && (
-              <button
-                disabled={busy || opening}
-                onClick={() => void openEdit(item)}
-                className="flex items-center gap-1 text-xs text-primary"
-              >
-                <Clock className="size-3.5" />
-                Reagendar
-              </button>
-            )}
-            {/* Activity completion button */}
-            {item.type !== "event" && (
-              <button
-                disabled={busy}
-                onClick={() => void completeItem(item)}
-                className="flex items-center gap-1 text-xs font-medium text-primary disabled:opacity-40"
-              >
-                <Check className="size-3.5" />
-                {item.completed ? "Reabrir" : "Concluir"}
-              </button>
-            )}
-
-            {item.source === "DEADLINE" &&
-              !item.completed && (
+            <div className="flex items-center flex-wrap gap-3 mt-2">
+              {item.type !== "event" && (
                 <button
-                  disabled={busy}
-                  onClick={() => scheduleItem(item)}
+                  disabled={busy || opening}
+                  onClick={() => editActivity(item)}
+                  className="flex items-center gap-1 text-xs text-primary"
+                >
+                  <Pencil className="size-3.5" />
+                  Editar atividade
+                </button>
+              )}
+
+              {item.source === "ENTRY" && (
+                <button
+                  disabled={busy || opening}
+                  onClick={() => void openEdit(item)}
                   className="flex items-center gap-1 text-xs text-primary"
                 >
                   <Clock className="size-3.5" />
-                  Agendar
+                  Reagendar
                 </button>
               )}
-          </div>
-        </div>
+              {/* Activity completion button */}
+              {item.type !== "event" && (
+                <button
+                  disabled={busy}
+                  onClick={() => void completeItem(item)}
+                  className="flex items-center gap-1 text-xs font-medium text-primary disabled:opacity-40"
+                >
+                  <Check className="size-3.5" />
+                  {item.completed ? "Reabrir" : "Concluir"}
+                </button>
+              )}
 
-        {editable && (
-          <div className="flex flex-col gap-3">
-            {item.source === "EVENT" && (
-              <button
-                disabled={busy || opening}
-                onClick={() => void openEdit(item)}
-                aria-label="Editar evento"
-              >
-                <Pencil className="size-3.5 text-muted-foreground" />
-              </button>
+              {item.source === "DEADLINE" &&
+                !item.completed && (
+                  <button
+                    disabled={busy}
+                    onClick={() => scheduleItem(item)}
+                    className="flex items-center gap-1 text-xs text-primary"
+                  >
+                    <Clock className="size-3.5" />
+                    Agendar
+                  </button>
+                )}
+            </div>
+
+            {editable && (
+              <div className="mt-2 flex flex-wrap gap-3">
+                {item.source === "EVENT" && (
+                  <button
+                    disabled={busy || opening}
+                    onClick={() => void openEdit(item)}
+                    aria-label="Editar evento"
+                  >
+                    <Pencil className="mr-1 inline size-3.5 text-muted-foreground" />
+                    Editar
+                  </button>
+                )}
+
+                <button
+                  disabled={busy}
+                  onClick={() => void removeItem(item)}
+                  aria-label={item.source === "ENTRY" ? "Remover agendamento" : "Excluir evento"}
+                >
+                  <Trash2 className="mr-1 inline size-3.5 text-red-500" />
+                  {item.source === "ENTRY" ? "Remover bloco" : "Excluir"}
+                </button>
+              </div>
             )}
-
-            <button
-              disabled={busy}
-              onClick={() => void removeItem(item)}
-              aria-label={item.source === "ENTRY" ? "Remover agendamento" : "Excluir evento"}
-            >
-              <Trash2 className="size-3.5 text-red-500" />
-            </button>
-          </div>
-        )}
+          </details>
+        </div>
       </div>
     )
   }
@@ -733,181 +672,20 @@ export function CalendarScreen() {
         <button
           onClick={openCreate}
           disabled={busy}
-          className="size-9 rounded-xl bg-primary flex items-center justify-center"
+          className="size-11 rounded-xl bg-primary flex items-center justify-center"
           aria-label="Adicionar atividade"
         >
           <Plus className="size-4 text-primary-foreground" />
         </button>
       </div>
 
-      {/* View tabs */}
-      <div className="px-5 mb-4">
-        <div className="flex bg-muted rounded-xl p-1 gap-1">
-          {(["day", "week", "month"] as const).map((v) => (
-            <button
-              key={v}
-              onClick={() => setView(v)}
-              className={cn(
-                "flex-1 py-1.5 rounded-lg text-xs font-semibold",
-                view === v
-                  ? "bg-card text-foreground shadow-sm"
-                  : "text-muted-foreground",
-              )}
-            >
-              {v === "day"
-                ? "Dia"
-                : v === "week"
-                  ? "Semana"
-                  : "Mês"}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Month calendar */}
-      <div className="px-5 mb-4">
-        <div className="bg-card border border-border rounded-2xl p-4">
-          <div className="flex items-center justify-between mb-4">
-            <button
-              onClick={() => changeMonth(-1)}
-              className="size-7 rounded-lg bg-muted flex items-center justify-center"
-              aria-label="Mês anterior"
-            >
-              <ChevronLeft className="size-4" />
-            </button>
-
-            <p className="text-sm font-semibold capitalize">
-              {selected.setLocale("pt-BR").toFormat("MMMM yyyy")}
-            </p>
-
-            <button
-              onClick={() => changeMonth(1)}
-              className="size-7 rounded-lg bg-muted flex items-center justify-center"
-              aria-label="Próximo mês"
-            >
-              <ChevronRight className="size-4" />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-7 mb-2">
-            {DAYS.map((day) => (
-              <div
-                key={day}
-                className="text-center text-xs text-muted-foreground py-1"
-              >
-                {day}
-              </div>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-7 gap-y-1">
-            {Array.from({
-              length: monthStart.weekday % 7,
-            }).map((_, i) => (
-              <div key={`empty-${i}`} />
-            ))}
-
-            {monthDays.map((day) => {
-              const date = day.toISODate()!
-              const data = dayMap.get(date)
-              const active = date === selectedDate
-
-              const types = Array.from(
-                new Set(
-                  data?.items.map((item) => item.type) ?? [],
-                ),
-              )
-
-              return (
-                <button
-                  key={date}
-                  onClick={() => setSelectedDate(date)}
-                  className={cn(
-                    "flex flex-col items-center gap-1 py-1.5 rounded-xl min-h-10",
-                    active
-                      ? "bg-primary text-primary-foreground"
-                      : date === today
-                        ? "bg-primary/20 text-primary"
-                        : "hover:bg-muted",
-                  )}
-                >
-                  <span className="text-sm font-medium">
-                    {day.day}
-                  </span>
-
-                  <div className="flex gap-0.5">
-                    {types.map((type) => (
-                      <div
-                        key={type}
-                        className={cn(
-                          "size-1 rounded-full",
-                          active
-                            ? "bg-primary-foreground"
-                            : typeConfig[type].color,
-                        )}
-                      />
-                    ))}
-
-                    {(data?.hasConflicts ||
-                      data?.overloaded) && (
-                      <div className="size-1 rounded-full bg-red-500" />
-                    )}
-                  </div>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      </div>
-
-      {/* Legend */}
-      <div className="px-5 mb-4 flex items-center gap-3 flex-wrap">
-        {Object.entries(typeConfig).map(([key, cfg]) => (
-          <div
-            key={key}
-            className="flex items-center gap-1.5"
-          >
-            <div className={cn(
-              "size-2 rounded-full",
-              cfg.color,
-            )} />
-            <span className="text-xs text-muted-foreground">
-              {cfg.label}
-            </span>
-          </div>
-        ))}
-      </div>
-
-      {/* Date navigation */}
-      <div className="px-5 mb-4 flex items-center justify-between">
-        <button
-          onClick={() => changeDate(-1)}
-          aria-label="Período anterior"
-        >
-          <ChevronLeft className="size-4" />
-        </button>
-
-        <div className="text-center">
-          <p className="text-sm font-semibold">
-            {view === "week"
-              ? `${weekStart.toFormat("dd/MM")} – ${weekEnd.toFormat("dd/MM")}`
-              : selected.toFormat("dd/MM/yyyy")}
-          </p>
-
-          <button
-            onClick={() => setSelectedDate(today)}
-            className="text-xs text-primary"
-          >
-            Voltar para hoje
-          </button>
-        </div>
-
-        <button
-          onClick={() => changeDate(1)}
-          aria-label="Próximo período"
-        >
-          <ChevronRight className="size-4" />
-        </button>
+      <div className="mx-3 mb-4 sm:mx-5">
+        <CalendarPeriod view={view} setView={setView} selected={selectedDate} today={today}
+          week={weekDays} month={monthDays} select={setSelectedDate} navigate={navigate}
+          summarize={date => {
+            const data = dayMap.get(date)
+            return data && { count: data.items.length, conflict: data.hasConflicts, overloaded: data.overloaded }
+          }} />
       </div>
 
       {/* Errors */}
@@ -926,6 +704,10 @@ export function CalendarScreen() {
           )}
         </div>
       )}
+
+      {warnings.length > 0 && <div className="mx-3 mb-3 sm:mx-5">
+        <Feedback tone="warning"><ul>{warnings.map(warning => <li key={warning}>{warning}</li>)}</ul></Feedback>
+      </div>}
 
       {/* Loading */}
       {loading ? (
@@ -1000,69 +782,6 @@ export function CalendarScreen() {
             </div>
           )}
 
-          {/* Weekly view */}
-          {view === "week" && (
-            <div className="px-5 mb-4 flex gap-2 overflow-x-auto scrollbar-hide">
-              {weekDays.map((day) => {
-                const date = day.toISODate()!
-                const data = dayMap.get(date)
-
-                return (
-                  <button
-                    key={date}
-                    onClick={() => {
-                      setSelectedDate(date)
-                      setView("day")
-                    }}
-                    className={cn(
-                      "shrink-0 w-20 bg-card border rounded-2xl p-3 flex flex-col gap-2",
-                      date === selectedDate
-                        ? "border-primary"
-                        : "border-border",
-                    )}
-                  >
-                    <span className="text-xs text-muted-foreground">
-                      {DAYS[day.weekday % 7]}
-                    </span>
-
-                    <span className={cn(
-                      "text-lg font-bold",
-                      date === today && "text-primary",
-                    )}>
-                      {day.day}
-                    </span>
-
-                    {data?.items.slice(0, 4).map((item) => (
-                      <div
-                        key={item.id}
-                        className={cn(
-                          "h-1.5 rounded-full",
-                          typeConfig[item.type].color,
-                        )}
-                      />
-                    ))}
-
-                    {!data?.items.length && (
-                      <span className="text-xs text-muted-foreground">
-                        Livre
-                      </span>
-                    )}
-
-                    {(data?.items.length ?? 0) > 4 && (
-                      <span className="text-xs">
-                        +{data!.items.length - 4}
-                      </span>
-                    )}
-
-                    {(data?.hasConflicts || data?.overloaded) && (
-                      <AlertTriangle className="size-3 text-red-500 mx-auto" />
-                    )}
-                  </button>
-                )
-              })}
-            </div>
-          )}
-
           {/* Monthly summary */}
           {view === "month" && (
             <div className="mx-5 mb-4 grid grid-cols-2 gap-2">
@@ -1102,6 +821,9 @@ export function CalendarScreen() {
               Agenda do dia — {selected.toFormat("dd/MM")}
             </p>
 
+            {nextItem && <div className="mb-3">
+              <Feedback><strong>Próxima atividade</strong><p>{itemTime(nextItem)} · {nextItem.title}</p></Feedback>
+            </div>}
             {items.length === 0 ? (
               <div className="bg-card border border-border rounded-2xl p-8 text-center">
                 <CalendarDays className="size-8 mx-auto text-muted-foreground mb-3" />
@@ -1128,24 +850,7 @@ export function CalendarScreen() {
 
       {/* Creation and editing modal */}
       {modalOpen && !activityEditor && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/50">
-          <div className="w-full max-w-[420px] max-h-[90dvh] overflow-y-auto rounded-t-3xl bg-background border border-border p-5">
-            <div className="flex items-center justify-between mb-5">
-              <h2 className="text-lg font-bold">
-                {editing
-                  ? "Editar agendamento"
-                  : "Adicionar à agenda"}
-              </h2>
-
-              <button
-                disabled={busy}
-                onClick={() => setModalOpen(false)}
-                aria-label="Fechar"
-              >
-                <X className="size-5" />
-              </button>
-            </div>
-
+        <Modal title={editing ? "Editar agendamento" : "Adicionar à agenda"} busy={busy} onClose={() => setModalOpen(false)}>
             <form
               className="space-y-4"
               onSubmit={(e) => {
@@ -1387,8 +1092,7 @@ export function CalendarScreen() {
                 {busy ? "Salvando..." : "Salvar"}
               </button>
             </form>
-          </div>
-        </div>
+        </Modal>
       )}
       {activityEditor && (
         <CalendarActivityForm

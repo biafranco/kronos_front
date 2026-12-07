@@ -9,6 +9,11 @@ import type {
 
 export const tasksApi = {
   list: () => apiFetch<Task[]>("/tasks"),
+  history: (history: "completed" | "archived", q: string, after?: string) => {
+    const query = new URLSearchParams({ history, q, limit: "25" })
+    if (after) query.set("after", after)
+    return apiFetch<Task[]>(`/tasks?${query}`)
+  },
 
   get: (id: string) =>
     apiFetch<Task>(`/tasks/${id}`),

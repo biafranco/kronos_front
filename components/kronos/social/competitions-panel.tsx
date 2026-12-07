@@ -4,11 +4,11 @@ import { useState, type FormEvent } from "react"
 import { DateTime } from "luxon"
 import { Button } from "@/components/ui/button"
 import { metricLabels, socialApi, stakeTargets, type Competition, type CompetitionData, type CompetitionDetails, type Membership, type Metric, type Stake } from "@/lib/api/social"
-import { Actions, Empty, Feedback, Field, input, Panel, useSocial } from "./social-ui"
+import { Actions, Empty, Feedback, Field, input, Panel, useSocial, appendPage } from "./social-ui"
 
 const load = async () => {
   const [competitions, groups] = await Promise.all([socialApi.competitions(), socialApi.groups()])
-  return { competitions, groups: groups.filter(group => group.role !== "MEMBER") }
+  return { competitions, groups }
 }
 const statuses = { OPEN: "Inscrições abertas", ACTIVE: "Em andamento", FINISHED: "Encerrada", CANCELLED: "Cancelada" }
 const metrics = Object.keys(metricLabels) as Metric[]
@@ -105,7 +105,10 @@ export function CompetitionsPanel({ timezone, toGroups }: { timezone: string; to
   async function open(id: string) {
     setRankingBusy(true)
     social.setError("")
-    try { setSelected(await socialApi.competition(id)) }
+    try {
+      const current = await socialApi.competition(id)
+      setSelected(current.canFinalize ? await socialApi.finalize(id) : current)
+    }
     catch (error) { social.setError(error instanceof Error ? error.message : "Competição indisponível.") }
     finally { setRankingBusy(false) }
   }
@@ -132,8 +135,16 @@ export function CompetitionsPanel({ timezone, toGroups }: { timezone: string; to
 
   return <div className="space-y-4">
     <Button type="button" className="min-h-11 w-full" onClick={() => setCreating(value => !value)}>Criar competição</Button>
-    {creating && social.data && <CompetitionForm groups={social.data.groups} timezone={timezone} busy={social.busy}
+    {creating && social.data && <CompetitionForm groups={social.data.groups.filter(group => group.role !== "MEMBER")} timezone={timezone} busy={social.busy}
       submit={finish} cancel={() => setCreating(false)} error={social.setError} toGroups={toGroups} />}
+    {creating && (social.data?.groups.length ?? 0) >= 50 && !social.end.includes("groups") && (
+      <Button type="button" variant="outline" disabled={social.busy} onClick={() => {
+        const last = social.data?.groups.at(-1)
+        if (last) void social.next("groups", last.id, socialApi.groups, (current, page) => ({
+          ...current, groups: appendPage(current.groups, page),
+        }))
+      }}>Carregar mais grupos</Button>
+    )}
     <Feedback {...social} />
     {selected && <Panel title={selected.name}>
       <Empty>{selected.group.name} · {statuses[selected.status]}</Empty>
@@ -161,7 +172,7 @@ export function CompetitionsPanel({ timezone, toGroups }: { timezone: string; to
         {selected.targetScore !== null && <progress aria-label="Progresso até a meta" className="w-full accent-primary" max={selected.targetScore} value={Math.min(own.score, selected.targetScore)} />}
         {own.breakdown?.map(rule => <p key={rule.metric} className="text-xs text-muted-foreground">{metricLabels[rule.metric]} · {rule.units} unidade(s) · {rule.points} pontos</p>)}
       </div>}
-      <h3 className="text-sm font-semibold">{selected.status === "FINISHED" ? "Resultado final" : "Ranking"}</h3>
+      <h3 className="text-sm font-semibold">{selected.provisionalLegacy ? "Resultado histórico não consolidado" : selected.status === "FINISHED" ? "Resultado final" : "Ranking"}</h3>
       {!selected.ranking.length && <Empty>Nenhum participante inscrito.</Empty>}
       <ol className="space-y-1 text-sm">
         {selected.ranking.map(({ user, score, rank }) => <li key={user.id} className="flex justify-between gap-2 border-b border-border py-1">
@@ -183,6 +194,14 @@ export function CompetitionsPanel({ timezone, toGroups }: { timezone: string; to
         <div className="min-w-0"><p className="break-words text-sm">{item.name}</p><Empty>{item.group.name} · {statuses[item.status]}</Empty></div>
         <Button type="button" variant="outline" disabled={rankingBusy} onClick={() => select(item.id)}>{history ? "Ver resultados" : "Ver competição"}</Button>
       </div>)}
+      {(social.data?.competitions.length ?? 0) >= 50 && !social.end.includes("competitions") && (
+        <Button type="button" variant="outline" disabled={social.busy} onClick={() => {
+          const last = social.data?.competitions.at(-1)
+          if (last) void social.next("competitions", last.id, socialApi.competitions, (current, page) => ({
+            ...current, competitions: appendPage(current.competitions, page),
+          }))
+        }}>Carregar mais competições</Button>
+      )}
     </Panel>
   </div>
 }

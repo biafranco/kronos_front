@@ -22,6 +22,7 @@ import type {
   UpdateGoalData,
 } from "@/lib/types/goal"
 
+import { ApiError } from "@/lib/api/client"
 import { calendarApi } from "@/lib/api/calendar"
 import { eventsApi } from "@/lib/api/events"
 import { tasksApi } from "@/lib/api/tasks"
@@ -61,6 +62,7 @@ export function useCalendar(
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  const [warnings, setWarnings] = useState<string[]>([])
 
   const lock = useRef(false)
   const requestId = useRef(0)
@@ -72,23 +74,8 @@ export function useCalendar(
     setError("")
 
     try {
-      const result = await Promise.all([
-        calendarApi.list(from, to),
-        tasksApi.list(),
-        habitsApi.list(),
-        goalsApi.list(),
-        categoriesApi.list(),
-      ])
-
-      if (currentRequest !== requestId.current) {
-        return
-      }
-
-      setCalendar(result[0])
-      setTasks(result[1])
-      setHabits(result[2])
-      setGoals(result[3])
-      setCategories(result[4])
+      const result = await calendarApi.list(from, to)
+      if (currentRequest === requestId.current) setCalendar(result)
     } catch (err) {
       if (currentRequest === requestId.current) {
         setError(
@@ -104,7 +91,27 @@ export function useCalendar(
     }
   }, [from, to])
 
-  useActivityRefresh(load)
+  const loadOptions = useCallback(async () => {
+    try {
+      const [nextTasks, nextHabits, nextGoals, nextCategories] = await Promise.all([
+        tasksApi.list(), habitsApi.list(), goalsApi.list(), categoriesApi.list(),
+      ])
+      setTasks(nextTasks)
+      setHabits(nextHabits)
+      setGoals(nextGoals)
+      setCategories(nextCategories)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao carregar atividades")
+    }
+  }, [])
+
+  const reload = useCallback(() => Promise.all([load(), loadOptions()]), [load, loadOptions])
+  useActivityRefresh(reload)
+
+  useEffect(() => {
+    const timer = setTimeout(loadOptions, 0)
+    return () => clearTimeout(timer)
+  }, [loadOptions])
 
   useEffect(() => {
     const timer = setTimeout(load, 0)
@@ -123,12 +130,17 @@ export function useCalendar(
     lock.current = true
     setBusy(true)
     setError("")
+    setWarnings([])
 
     try {
-      await action()
-      await load()
+      const result = await action()
+      if (typeof result === "object" && result && "warnings" in result && Array.isArray(result.warnings)) {
+        setWarnings(result.warnings.filter((warning): warning is string => typeof warning === "string"))
+      }
+      await reload()
       return true
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409) await load()
       setError(
         err instanceof Error
           ? err.message
@@ -143,7 +155,7 @@ export function useCalendar(
   }
 
   return {
-    calendar,
+    calendar: calendar?.from === from && calendar.to === to ? calendar : null,
     tasks,
     habits,
     goals,
@@ -151,7 +163,8 @@ export function useCalendar(
     loading,
     busy,
     error,
-    reload: load,
+    warnings,
+    reload,
 
     createEvent: (data: CreateEventData) =>
       execute(() => eventsApi.create(data)),
@@ -162,8 +175,8 @@ export function useCalendar(
     ) =>
       execute(() => eventsApi.update(id, data)),
 
-    deleteEvent: (id: string) =>
-      execute(() => eventsApi.remove(id)),
+    deleteEvent: (id: string, revision?: number) =>
+      execute(() => eventsApi.remove(id, revision)),
 
     createEntry: (
       data: CreateCalendarEntryData,
@@ -178,9 +191,9 @@ export function useCalendar(
         calendarApi.updateEntry(id, data),
       ),
 
-    deleteEntry: (id: string) =>
+    deleteEntry: (id: string, revision?: number) =>
       execute(() =>
-        calendarApi.removeEntry(id),
+        calendarApi.removeEntry(id, revision),
       ),
 
     toggleTask: (

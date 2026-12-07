@@ -30,6 +30,7 @@ export function useSocial<T>(load: () => Promise<T>) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [notice, setNotice] = useState("")
+  const [end, setEnd] = useState<string[]>([])
   const request = useRef(0)
   const lock = useRef(false)
 
@@ -39,6 +40,7 @@ export function useSocial<T>(load: () => Promise<T>) {
       const result = await load()
       if (version === request.current) {
         setData(result)
+        setEnd([])
         setError("")
       }
     } catch (failure) {
@@ -77,7 +79,35 @@ export function useSocial<T>(load: () => Promise<T>) {
     }
   }
 
-  return { data, loading, busy, error, notice, refresh, mutate, setError }
+  async function next<R extends { id: string }>(
+    key: string, after: string,
+    loadPage: (after: string) => Promise<R[]>,
+    merge: (current: T, page: R[]) => T,
+  ) {
+    if (lock.current) return
+    lock.current = true
+    const version = request.current
+    setBusy(true)
+    try {
+      const page = await loadPage(after)
+      if (version !== request.current) return
+      setData(current => current === undefined ? current : merge(current, page))
+      if (page.length < 50) setEnd(current => [...current, key])
+    } catch (failure) {
+      if (version === request.current) setError(failure instanceof Error ? failure.message : "Não foi possível carregar mais dados.")
+    } finally {
+      lock.current = false
+      setBusy(false)
+    }
+  }
+
+  return { data, loading, busy, error, notice, refresh, mutate, setError, next, end }
+}
+
+export function appendPage<R extends { id: string }>(current: R[], page: R[]) {
+  const existing = new Set(current.map(item => item.id))
+  return [...current, ...page.filter(item => !existing.has(item.id))]
+
 }
 
 export function Feedback({ loading, error, notice, refresh }: {

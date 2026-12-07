@@ -7,8 +7,8 @@ import type {
 } from "@/lib/types/calendar"
 
 export const eventsApi = {
-  list: () =>
-    apiFetch<Event[]>("/events"),
+  upcoming: () =>
+    apiFetch<Event[]>("/events?upcoming=true"),
 
   get: (id: string) =>
     apiFetch<Event>(`/events/${id}`),
@@ -28,9 +28,9 @@ export const eventsApi = {
       body: JSON.stringify(data),
     }),
 
-  remove: (id: string) =>
+  remove: (id: string, revision?: number) =>
     apiFetch<{ success: boolean }>(
-      `/events/${id}`,
+      `/events/${id}${revision === undefined ? "" : `?revision=${revision}`}`,
       { method: "DELETE" },
     ),
 }

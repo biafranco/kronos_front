@@ -26,6 +26,7 @@ export function useAI() {
   const [messages, setMessages] =
     useState<AIMessage[]>([]);
 
+  const [moreConversations, setMoreConversations] = useState(false);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,6 +45,7 @@ export function useAI() {
   const reload = useCallback(async () => {
     const data = await aiApi.listConversations();
     setConversations(data);
+    setMoreConversations(data.length === 30);
     return data;
   }, []);
 
@@ -71,6 +73,26 @@ export function useAI() {
 
     void initialize();
   }, [reload]);
+
+  async function loadMoreConversations() {
+    const last = conversations.at(-1)
+    if (!last || !moreConversations || busy.current) return
+    busy.current = true
+    setLoading(true)
+    try {
+      const page = await aiApi.listConversations(last.id)
+      setConversations(current => {
+        const seen = new Set(current.map(item => item.id))
+        return [...current, ...page.filter(item => !seen.has(item.id))]
+      })
+      setMoreConversations(page.length === 30)
+    } catch (error) {
+      handleError(error)
+    } finally {
+      busy.current = false
+      setLoading(false)
+    }
+  }
 
   async function selectConversation(id: string) {
     if (busy.current) return;
@@ -192,6 +214,8 @@ export function useAI() {
 
   return {
     conversations,
+    moreConversations,
+    loadMoreConversations,
     conversationId,
     messages,
     loading,

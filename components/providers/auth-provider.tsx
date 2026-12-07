@@ -4,16 +4,13 @@ import {
   createContext,
   useContext,
   useEffect,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 
-import {
-  getKeycloak,
-  initializeKeycloak,
-} from "@/lib/auth/keycloak";
-
-import { apiFetch } from "@/lib/api/client";
+import { navigateAuth } from "@/lib/auth/web";
+import { ApiError, apiFetch } from "@/lib/api/client";
 import type { User } from "@/lib/types/user";
 import { AuthScreen } from "@/components/auth/auth-screen";
 
@@ -35,76 +32,59 @@ export function AuthProvider({
   children: ReactNode;
 }) {
   const [user, setUser] = useState<User | null>(null);
-  const [authenticated, setAuthenticated] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const revision = useRef(0);
 
   async function refreshUser() {
+    const current = revision.current;
     const currentUser = await apiFetch<User>("/users/me");
-    setUser(currentUser);
+    if (revision.current === current) setUser(currentUser);
   }
 
   useEffect(() => {
-    let active = true;
-    let redirectingToLogin = false;
+    let mounted = true;
+    const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel('kronos-session');
 
-    const keycloak = getKeycloak();
-    const loginAgain = () => {
-      if (!active || redirectingToLogin) return;
-      redirectingToLogin = true;
-      void keycloak.login({ redirectUri: window.location.href });
-    };
-    keycloak.onAuthLogout = () => {
-      if (active) {
-        setAuthenticated(false);
-        setUser(null);
-      }
-    };
-    keycloak.onAuthRefreshError = loginAgain;
-    keycloak.onTokenExpired = () => {
-      void keycloak.updateToken(30).catch(loginAgain);
-    };
+    function end() {
+      revision.current++;
+      setUser(null);
+      setError(null);
+      setLoading(false);
+    }
 
     async function initialize() {
+      const current = ++revision.current;
       try {
-        const authenticated = await initializeKeycloak();
-
-        if (!active) return;
-
-        setAuthenticated(authenticated);
-
-        if (authenticated) {
-          const currentUser = await apiFetch<User>("/users/me");
-
-          if (active) {
-            setUser(currentUser);
-          }
+        const user = await apiFetch<User>("/users/me");
+        if (mounted && current === revision.current) {
+          setUser(user);
+          setError(null);
         }
-      } catch {
-        if (active) {
-          setError("Não foi possível autenticar o usuário.");
+      } catch (error) {
+        if (mounted && current === revision.current && !(error instanceof ApiError && error.status === 401)) {
+          setError("Não foi possível acessar sua sessão. Tente novamente.");
         }
       } finally {
-        if (active) {
-          setLoading(false);
-        }
+        if (mounted && current === revision.current) setLoading(false);
       }
     }
 
+    window.addEventListener('kronos-session-ended', end);
+    window.addEventListener('focus', initialize);
+    if (channel) channel.onmessage = end;
     void initialize();
-
     return () => {
-      active = false;
-      keycloak.onAuthLogout = undefined;
-      keycloak.onAuthRefreshError = undefined;
-      keycloak.onTokenExpired = undefined;
+      mounted = false;
+      window.removeEventListener('kronos-session-ended', end);
+      window.removeEventListener('focus', initialize);
+      channel?.close();
     };
   }, []);
 
   async function logout() {
-    await getKeycloak().logout({
-      redirectUri: window.location.origin,
-    });
+    try { await navigateAuth('logout'); }
+    catch { setError('Não foi possível encerrar a sessão. Tente novamente.'); }
   }
 
   if (loading) {
@@ -112,7 +92,7 @@ export function AuthProvider({
       <div className="min-h-screen flex flex-col items-center justify-center bg-background gap-4">
         <div className="h-10 w-10 animate-spin rounded-full border-4 border-primary border-t-transparent" />
         <p className="text-muted-foreground">
-          Carregando EntreTempo...
+          Carregando Kronos...
         </p>
       </div>
     );
@@ -133,13 +113,16 @@ export function AuthProvider({
     );
   }
 
-  if (!authenticated || !user) return <AuthScreen />;
+  if (!user) {
+    const failed = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("auth") === "failed";
+    return <AuthScreen initialError={failed ? "Não foi possível concluir a autenticação. Tente novamente." : ""} />;
+  }
 
   return (
     <AuthContext.Provider
       value={{
         user,
-        authenticated,
+        authenticated: true,
         loading,
         refreshUser,
         logout,

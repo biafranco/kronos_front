@@ -1,8 +1,8 @@
 
 "use client"
 
+import { dateTimeField, readDateTimeField } from "@/lib/calendar-time"
 import { useState } from "react"
-import { DateTime } from "luxon"
 import { X } from "lucide-react"
 
 import { tasksApi } from "@/lib/api/tasks"
@@ -75,9 +75,7 @@ export function CalendarActivityForm({
 
   const [dueAt, setDueAt] = useState(
     originalDeadline
-      ? DateTime.fromISO(originalDeadline)
-          .setZone(timezone)
-          .toFormat("yyyy-MM-dd'T'HH:mm")
+      ? dateTimeField(originalDeadline, timezone)
       : `${selectedDate}T18:00`
   )
 
@@ -134,14 +132,12 @@ export function CalendarActivityForm({
       return
     }
 
-    const deadline = DateTime.fromISO(dueAt, {
-      zone: timezone,
-    })
+    const deadline = readDateTimeField(dueAt, timezone, originalDeadline)
 
     if (
       type !== "habit" &&
       hasDeadline &&
-      !deadline.isValid
+      !deadline
     ) {
       setError("Informe um prazo válido.")
       return
@@ -182,9 +178,7 @@ export function CalendarActivityForm({
         categoryId: categoryId || null,
       }
 
-      const deadlineValue = hasDeadline
-        ? deadline.toUTC().toISO()!
-        : null
+      const deadlineValue = hasDeadline ? deadline ?? null : null
 
       let id: string
 
